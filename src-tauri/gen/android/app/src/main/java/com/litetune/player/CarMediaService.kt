@@ -41,7 +41,7 @@ import kotlin.math.ln
 class CarMediaService : Service() {
 
     companion object {
-        private const val CHANNEL_ID = "litetune_car_playback"
+        private const val CHANNEL_ID = "litetune_media_playback_v2"
         private const val NOTIFICATION_ID = 1001
 
         const val ACTION_PLAY_URL = "com.litetune.player.PLAY_URL"
@@ -211,6 +211,16 @@ class CarMediaService : Service() {
         })
 
         mediaSession = MediaSessionCompat(this, "LiteTuneCarSession").apply {
+            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val sessionPi = PendingIntent.getActivity(
+                this@CarMediaService,
+                10,
+                launchIntent ?: Intent(this@CarMediaService, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            setSessionActivity(sessionPi)
             @Suppress("DEPRECATION")
             setFlags(
                 MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
@@ -606,20 +616,30 @@ class CarMediaService : Service() {
         }
     }
 
+    private fun normalizeCoverUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("//")) return "https:$trimmed"
+        if (trimmed.startsWith("http://") && !trimmed.startsWith("http://127.0.0.1") && !trimmed.startsWith("http://localhost")) {
+            return "https://" + trimmed.removePrefix("http://")
+        }
+        return trimmed
+    }
+
     private fun loadCoverArtAsync(coverUrl: String) {
         if (coverUrl.isBlank()) return
         val expectedUrl = coverUrl
+        val fetchUrl = normalizeCoverUrl(coverUrl)
         coverExecutor.execute {
             try {
-                val conn = URL(expectedUrl).openConnection() as HttpURLConnection
+                val conn = URL(fetchUrl).openConnection() as HttpURLConnection
                 conn.connectTimeout = 5000
                 conn.readTimeout = 5000
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 LiteTune")
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
                 conn.inputStream.use { stream ->
                     val raw = BitmapFactory.decodeStream(stream)
                     if (raw != null) {
-                        val scaled = if (raw.width > 256 || raw.height > 256) {
-                            Bitmap.createScaledBitmap(raw, 256, 256, true)
+                        val scaled = if (raw.width > 320 || raw.height > 320) {
+                            Bitmap.createScaledBitmap(raw, 320, 320, true)
                         } else {
                             raw
                         }
@@ -731,7 +751,7 @@ class CarMediaService : Service() {
         val notifBuilder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setColorized(true)
             .setColor(Color.parseColor("#111722"))
             .setShowWhen(false)
@@ -778,11 +798,14 @@ class CarMediaService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "音乐播放与车机控制",
-                NotificationManager.IMPORTANCE_LOW
+                "音乐播放与灵动胶囊控制",
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "保持锁屏与驾驶时后台播放及蓝牙车机控制"
+                description = "保持锁屏、原子岛/灵动胶囊与蓝牙车机后台播控"
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)

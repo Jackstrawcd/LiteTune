@@ -84,10 +84,10 @@ export const MineSubNav: React.FC<MineSubNavProps> = React.memo(
       <div className="mine-top-shell">
         <div className="mine-top-row">
           <div className="mine-top-title">我的音乐</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div className="mine-top-actions">
             {isAndroidNativeAudio() && onRequestBatteryKeepAlive && (
               <button
-                className="theme-trigger-btn"
+                className="theme-trigger-btn mobile-icon-btn"
                 onClick={onRequestBatteryKeepAlive}
                 style={
                   batteryKeepAliveOk
@@ -96,25 +96,27 @@ export const MineSubNav: React.FC<MineSubNavProps> = React.memo(
                 }
                 title="设置忽略电池优化，防止息屏后台播歌被系统杀死"
               >
-                <ShieldCheck size={14} />
-                <span>{batteryKeepAliveOk ? "后台已保活" : "后台保活"}</span>
+                <ShieldCheck size={15} />
+                <span className="mobile-hide-label">
+                  {batteryKeepAliveOk ? "后台已保活" : "后台保活"}
+                </span>
               </button>
             )}
             <button
-              className="theme-trigger-btn"
+              className="theme-trigger-btn mobile-icon-btn"
               onClick={onOpenThemeModal}
-              title="切换应用皮肤主题"
+              title={`切换应用皮肤主题（当前：${currentThemeName}）`}
             >
-              <Palette size={14} />
-              <span>皮肤 · {currentThemeName}</span>
+              <Palette size={15} />
+              <span className="mobile-hide-label">皮肤 · {currentThemeName}</span>
             </button>
             <button
-              className="theme-trigger-btn"
+              className="theme-trigger-btn mobile-icon-btn"
               onClick={onOpenAboutModal}
               title="关于 LiteTune 与版本信息"
             >
-              <Info size={14} />
-              <span>关于</span>
+              <Info size={15} />
+              <span className="mobile-hide-label">关于</span>
             </button>
           </div>
         </div>

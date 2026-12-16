@@ -150,6 +150,7 @@ interface DspGraph {
   surroundDelayR: DelayNode;
   surroundInvert: GainNode;
   limiter: DynamicsCompressorNode;
+  analyser: AnalyserNode;
   lastIrKey: string;
 }
 
@@ -279,10 +280,15 @@ function ensureWebAudioGraph(audioEl: HTMLAudioElement): DspGraph | null {
     head.connect(convolver);
     convolver.connect(wetGain);
 
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.82;
+
     dryGain.connect(limiter);
     wetGain.connect(limiter);
     surroundGain.connect(limiter);
-    limiter.connect(ctx.destination);
+    limiter.connect(analyser);
+    analyser.connect(ctx.destination);
 
     activeGraph = {
       ctx,
@@ -297,6 +303,7 @@ function ensureWebAudioGraph(audioEl: HTMLAudioElement): DspGraph | null {
       surroundDelayR,
       surroundInvert,
       limiter,
+      analyser,
       lastIrKey: "1.0",
     };
     boundAudioElement = audioEl;
@@ -395,4 +402,48 @@ export function resumeWebAudioIfActive(audioEl: HTMLAudioElement | null): void {
   if (activeGraph && activeGraph.ctx.state === "suspended") {
     activeGraph.ctx.resume().catch(() => {});
   }
+}
+
+export interface LiveAudioFrame {
+  active: boolean;
+  energy: number;
+  bass: number;
+  mid: number;
+  high: number;
+}
+
+/**
+ * Samples real-time FFT spectrum from the active Web Audio DSP graph when available.
+ * Never attaches Web Audio nodes on its own (keeps macOS WKWebView HLS & native paths 100% safe).
+ */
+export function sampleLiveAudioVisualizer(outBins: Uint8Array): LiveAudioFrame {
+  if (!activeGraph || activeGraph.ctx.state !== "running") {
+    return { active: false, energy: 0, bass: 0, mid: 0, high: 0 };
+  }
+  const analyser = activeGraph.analyser;
+  const count = Math.min(outBins.length, analyser.frequencyBinCount);
+  if (count <= 0) {
+    return { active: false, energy: 0, bass: 0, mid: 0, high: 0 };
+  }
+  const view =
+    count === outBins.length ? outBins : outBins.subarray(0, count);
+  analyser.getByteFrequencyData(view as Uint8Array<ArrayBuffer>);
+
+  let bassSum = 0;
+  let midSum = 0;
+  let highSum = 0;
+  const bassEnd = Math.min(6, count);
+  const midEnd = Math.min(20, count);
+  const highEnd = Math.min(48, count);
+
+  for (let i = 0; i < bassEnd; i++) bassSum += view[i];
+  for (let i = bassEnd; i < midEnd; i++) midSum += view[i];
+  for (let i = midEnd; i < highEnd; i++) highSum += view[i];
+
+  const bass = bassEnd > 0 ? bassSum / (bassEnd * 255) : 0;
+  const mid = midEnd > bassEnd ? midSum / ((midEnd - bassEnd) * 255) : 0;
+  const high = highEnd > midEnd ? highSum / ((highEnd - midEnd) * 255) : 0;
+  const energy = Math.min(1, bass * 0.52 + mid * 0.34 + high * 0.14);
+
+  return { active: true, energy, bass, mid, high };
 }

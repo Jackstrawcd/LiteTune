@@ -103,7 +103,7 @@ export const AudioEffectModal: React.FC<AudioEffectModalProps> = ({
         </div>
 
         <div className="modal-actions">
-          <span className="panel-hint" style={{ marginRight: "auto" }}>
+          <span className="panel-hint mobile-hide" style={{ marginRight: "auto" }}>
             播放中点击即刻切换，双端硬件/DSP 实时生效
           </span>
           <button className="btn btn-primary" onClick={onClose}>

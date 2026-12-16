@@ -167,10 +167,10 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
 
   const btLyricLabel =
     btLyricMode === "title"
-      ? "蓝牙歌词：歌名栏"
+      ? "蓝牙词:歌名"
       : btLyricMode === "artist"
-      ? "蓝牙歌词：歌手栏"
-      : "蓝牙歌词：关";
+      ? "蓝牙词:歌手"
+      : "蓝牙词:关";
 
   return (
     <div
@@ -180,22 +180,22 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
     >
       <div className="driving-top">
         <div className="driving-badge">
-          <Car size={18} />
-          <span>驾驶模式 · 左右滑动切歌</span>
+          <Car size={16} />
+          <span>驾驶模式</span>
+          <span className="mobile-hide-label"> · 左右滑动切歌</span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="driving-top-actions">
           <button
-            className={`driving-pill-btn ${btLyricMode !== "off" ? "active" : ""}`}
-            style={{ minHeight: 44, padding: "8px 14px", fontSize: 13 }}
+            className={`driving-top-pill ${btLyricMode !== "off" ? "active" : ""}`}
             onClick={onCycleBtLyricMode}
           >
-            <Bluetooth size={16} />
+            <Bluetooth size={15} />
             <span>{btLyricLabel}</span>
           </button>
           <button className="driving-exit-btn" onClick={onClose}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <X size={18} /> 退出驾驶模式
-            </span>
+            <X size={16} />
+            <span>退出</span>
+            <span className="mobile-hide-label">驾驶模式</span>
           </button>
         </div>
       </div>

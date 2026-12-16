@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  AlertCircle,
   BookmarkPlus,
   Car,
+  CheckCircle2,
   Clock,
   Compass,
   Download,
@@ -3228,7 +3230,37 @@ export default function App() {
         }
       />
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && (
+        <div
+          className={`toast ${
+            /失败|错误|出错|不可用|异常|无法|拦截|TypeError|Error/i.test(toast)
+              ? "toast-error"
+              : "toast-success"
+          }`}
+          role="status"
+          onClick={() => setToast(null)}
+        >
+          <span className="toast-icon">
+            {/失败|错误|出错|不可用|异常|无法|拦截|TypeError|Error/i.test(toast) ? (
+              <AlertCircle size={16} />
+            ) : (
+              <CheckCircle2 size={16} />
+            )}
+          </span>
+          <span className="toast-text">{toast}</span>
+          <button
+            type="button"
+            className="toast-close"
+            onClick={(e) => {
+              e.stopPropagation();
+              setToast(null);
+            }}
+            aria-label="关闭提示"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

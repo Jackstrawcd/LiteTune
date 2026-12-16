@@ -15,7 +15,7 @@ import {
   ListPlus,
   ListStart,
   Loader2,
-  Music2,
+  MoreHorizontal,
   Play,
   Plug,
   Plus,
@@ -33,6 +33,8 @@ import {
   type LoadedPlugin,
 } from "../services/pluginRuntime";
 import { formatDuration } from "../services/tauriApi";
+import { CoverImage } from "./CoverImage";
+import { ActionSheetModal } from "./TrackActionSheet";
 import type {
   DownloadProgressEvent,
   Playlist,
@@ -141,10 +143,16 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
 
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
 
-  // Add-to-playlist modal
+  // Add-to-playlist modal & mobile action drawers
   const [addModalTrack, setAddModalTrack] = useState<Track | null>(null);
   const [showNewPlaylist, setShowNewPlaylist] = useState(false);
   const [newPlName, setNewPlName] = useState("");
+  const [sheetActionTarget, setSheetActionTarget] = useState<{
+    list: Track[];
+    index: number;
+    track: Track;
+  } | null>(null);
+  const [showDetailMoreSheet, setShowDetailMoreSheet] = useState(false);
 
   useEffect(() => {
     if (topListPlugins.length > 0 && !topListPlugins.some((p) => p.record.id === selectedSourceId)) {
@@ -553,11 +561,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
           >
             <div className="track-index">{isCurrent ? "▶" : idx + 1}</div>
             <div className="track-cover">
-              {track.coverUrl ? (
-                <img src={track.coverUrl} alt={track.title} loading="lazy" />
-              ) : (
-                <Music2 size={16} />
-              )}
+              <CoverImage src={track.coverUrl} variant="track" iconSize={16} />
             </div>
             <div className="track-main">
               <div className="track-title">
@@ -574,8 +578,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
                   <Film size={10} />
                   <span>MV</span>
                 </button>
-                <span className="format-pill">{track.format}</span>
-                {isOffline && <span className="cap-chip">已离线</span>}
+                <span className="format-pill mobile-hide">{track.format}</span>
+                {isOffline && <span className="cap-chip mobile-hide">已离线</span>}
               </div>
               <div className="track-artist">{track.artist}</div>
             </div>
@@ -584,46 +588,55 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
               {track.duration > 0 ? formatDuration(track.duration) : "全曲"}
             </div>
             <div className="track-actions" onClick={(e) => e.stopPropagation()}>
+              <div className="desktop-row-actions">
+                <button
+                  className="btn-icon"
+                  onClick={() => onPlayNextTrack(track)}
+                  title="下一首播放（插队）"
+                >
+                  <ListStart size={15} />
+                </button>
+                <button
+                  className={`btn-icon ${isOffline ? "active" : ""}`}
+                  disabled={isDownloading}
+                  onClick={() => onDownloadTrack(track)}
+                  title={
+                    isOffline
+                      ? "已离线缓存"
+                      : isDownloading
+                      ? `下载中 ${dlState?.percent || 0}%`
+                      : "下载到本地离线播放"
+                  }
+                >
+                  {isDownloading ? (
+                    <Loader2 size={15} className="spin" />
+                  ) : isOffline ? (
+                    <CheckCircle2 size={15} />
+                  ) : (
+                    <Download size={15} />
+                  )}
+                </button>
+                <button
+                  className={`btn-icon ${isFav ? "heart-active" : ""}`}
+                  onClick={() => onToggleFavoriteTrack(track)}
+                  title="收藏"
+                >
+                  <Heart size={15} fill={isFav ? "currentColor" : "none"} />
+                </button>
+                <button
+                  className="btn-icon"
+                  onClick={() => setAddModalTrack(track)}
+                  title="添加到本地歌单"
+                >
+                  <ListPlus size={15} />
+                </button>
+              </div>
               <button
-                className="btn-icon"
-                onClick={() => onPlayNextTrack(track)}
-                title="下一首播放（插队）"
+                className="btn-icon mobile-more-btn"
+                onClick={() => setSheetActionTarget({ list, index: idx, track })}
+                title="更多操作"
               >
-                <ListStart size={15} />
-              </button>
-              <button
-                className={`btn-icon ${isOffline ? "active" : ""}`}
-                disabled={isDownloading}
-                onClick={() => onDownloadTrack(track)}
-                title={
-                  isOffline
-                    ? "已离线缓存"
-                    : isDownloading
-                    ? `下载中 ${dlState?.percent || 0}%`
-                    : "下载到本地离线播放"
-                }
-              >
-                {isDownloading ? (
-                  <Loader2 size={15} className="spin" />
-                ) : isOffline ? (
-                  <CheckCircle2 size={15} />
-                ) : (
-                  <Download size={15} />
-                )}
-              </button>
-              <button
-                className={`btn-icon ${isFav ? "heart-active" : ""}`}
-                onClick={() => onToggleFavoriteTrack(track)}
-                title="收藏"
-              >
-                <Heart size={15} fill={isFav ? "currentColor" : "none"} />
-              </button>
-              <button
-                className="btn-icon"
-                onClick={() => setAddModalTrack(track)}
-                title="添加到本地歌单"
-              >
-                <ListPlus size={15} />
+                <MoreHorizontal size={18} />
               </button>
             </div>
           </div>
@@ -634,26 +647,32 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
 
   return (
     <>
-      <div className="page-header">
+      <div className="page-header discover-page-header">
         <div className="page-title-wrap">
-          <h1>发现 · 热歌榜单与推荐歌单</h1>
-          <div className="page-subtitle">
+          <h1>发现 · 榜单与歌单</h1>
+          <div className="page-subtitle mobile-hide">
             已启用 {enabledPlugins.length} 个音源 · 全曲播放与离线下载，可随时在「音源插件」订阅更多 GitHub 源
           </div>
         </div>
         <div className="header-actions">
-          <button className="btn btn-secondary" onClick={onOpenPluginsTab}>
-            管理音源插件 ({enabledPlugins.length})
+          <button
+            className="btn btn-secondary mobile-icon-btn"
+            onClick={onOpenPluginsTab}
+            title={`管理音源插件 (${enabledPlugins.length})`}
+          >
+            <Plug size={15} />
+            <span className="mobile-hide-label">管理音源插件</span>
+            <span>({enabledPlugins.length})</span>
           </button>
         </div>
       </div>
 
       {/* Multi-Source Search Bar */}
-      <form className="toolbar" onSubmit={handleSearch}>
-        <div className="search-box" style={{ maxWidth: 460 }}>
+      <form className="toolbar discover-search-bar" onSubmit={handleSearch}>
+        <div className="search-box discover-search-input">
           <Search size={15} color="#666e82" />
           <input
-            placeholder="聚合搜索全网已启用音源：歌名、歌手、合集..."
+            placeholder="搜索歌名、歌手、合集..."
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
           />
@@ -672,25 +691,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
           )}
         </div>
 
-        <select
-          className="select-input"
-          value={searchSource}
-          onChange={(e) => setSearchSource(e.target.value)}
-        >
-          <option value="all">全部已启用音源</option>
-          {enabledPlugins
-            .filter((p) => p.capabilities.search)
-            .map((p) => (
-              <option key={p.record.id} value={p.record.id}>
-                {p.record.name}
-              </option>
-            ))}
-        </select>
+        <div className="discover-search-controls">
+          <select
+            className="select-input"
+            value={searchSource}
+            onChange={(e) => setSearchSource(e.target.value)}
+          >
+            <option value="all">全部音源</option>
+            {enabledPlugins
+              .filter((p) => p.capabilities.search)
+              .map((p) => (
+                <option key={p.record.id} value={p.record.id}>
+                  {p.record.name}
+                </option>
+              ))}
+          </select>
 
-        <button type="submit" className="btn btn-primary" disabled={searching}>
-          {searching ? <Loader2 size={15} className="spin" /> : <Search size={15} />}
-          搜索
-        </button>
+          <button type="submit" className="btn btn-primary" disabled={searching}>
+            {searching ? <Loader2 size={15} className="spin" /> : <Search size={15} />}
+            <span>搜索</span>
+          </button>
+        </div>
       </form>
 
       {/* Recent Search History Chips */}
@@ -850,18 +871,29 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
                         )
                       }
                     >
-                      <Shuffle size={15} /> 随机播放
+                      <Shuffle size={15} />
+                      <span className="mobile-hide-label">随机播放</span>
                     </button>
-                    <button className="btn btn-secondary" onClick={handleSaveCurrentDetail}>
+                    <button
+                      className="btn btn-secondary mobile-hide"
+                      onClick={handleSaveCurrentDetail}
+                    >
                       <BookmarkPlus size={15} /> 一键存为本地歌单
                     </button>
                     <button
-                      className="btn btn-secondary"
+                      className="btn btn-secondary mobile-hide"
                       onClick={() =>
                         onDownloadBatch(activeDetail.title, activeDetail.tracks)
                       }
                     >
                       <Download size={15} /> 离线下载整单
+                    </button>
+                    <button
+                      className="btn btn-secondary mobile-more-btn"
+                      onClick={() => setShowDetailMoreSheet(true)}
+                      title="更多歌单操作"
+                    >
+                      <MoreHorizontal size={16} />
                     </button>
                   </>
                 )}
@@ -1078,23 +1110,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
                         className="playlist-card"
                         onClick={() => handleOpenSheet(currentPlugin, sheet)}
                       >
-                        {sheet.coverImg ? (
-                          <img
-                            src={sheet.coverImg}
-                            alt={sheet.title}
-                            loading="lazy"
-                            style={{
-                              width: "100%",
-                              height: 112,
-                              objectFit: "cover",
-                              borderRadius: 8,
-                            }}
-                          />
-                        ) : (
-                          <div className="playlist-card-icon">
-                            <Disc3 size={22} />
-                          </div>
-                        )}
+                        <div className="sheet-card-cover">
+                          <CoverImage src={sheet.coverImg} variant="card" iconSize={28} />
+                        </div>
                         <div className="playlist-card-title">{sheet.title}</div>
                         <div className="playlist-card-meta">
                           {sheet.description || sheet.artist || currentPlugin.record.name}
@@ -1116,6 +1134,92 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
           </div>
         )}
       </div>
+
+      {/* Mobile Track Action Drawer */}
+      {sheetActionTarget && (() => {
+        const { list, index, track } = sheetActionTarget;
+        const isFav = favoriteIds.has(track.id) || track.isFavorite;
+        const isOffline = Boolean(track.localPath) || downloadedIds.has(track.id);
+        const dlState = activeDownloads[track.id];
+        const isDownloading = dlState?.status === "downloading";
+        return (
+          <ActionSheetModal
+            title={track.title}
+            subtitle={track.artist}
+            onClose={() => setSheetActionTarget(null)}
+            items={[
+              {
+                id: "next",
+                label: "下一首播放（插队）",
+                icon: <ListStart size={17} />,
+                onClick: () => onPlayNextTrack(track),
+              },
+              {
+                id: "mv",
+                label: "观看高清 MV",
+                icon: <Film size={17} />,
+                onClick: () => onPlayTrackMv(list, index),
+              },
+              {
+                id: "fav",
+                label: isFav ? "取消收藏" : "收藏到我喜欢的",
+                icon: <Heart size={17} fill={isFav ? "currentColor" : "none"} />,
+                active: isFav,
+                onClick: () => {
+                  void onToggleFavoriteTrack(track);
+                },
+              },
+              {
+                id: "download",
+                label: isOffline
+                  ? "已离线缓存"
+                  : isDownloading
+                  ? `正在下载 (${dlState?.percent || 0}%)`
+                  : "下载到本地离线播放",
+                icon: isOffline ? <CheckCircle2 size={17} /> : <Download size={17} />,
+                active: isOffline,
+                disabled: isDownloading,
+                onClick: () => {
+                  void onDownloadTrack(track);
+                },
+              },
+              {
+                id: "add-pl",
+                label: "添加到本地歌单",
+                icon: <ListPlus size={17} />,
+                onClick: () => setAddModalTrack(track),
+              },
+            ]}
+          />
+        );
+      })()}
+
+      {/* Mobile Chart/Sheet Detail Extra Actions Drawer */}
+      {showDetailMoreSheet && activeDetail && (
+        <ActionSheetModal
+          title={activeDetail.title}
+          subtitle={`${activeDetail.sourceLabel} · ${activeDetail.tracks.length} 首`}
+          onClose={() => setShowDetailMoreSheet(false)}
+          items={[
+            {
+              id: "save-pl",
+              label: "一键存为本地歌单",
+              icon: <BookmarkPlus size={17} />,
+              onClick: () => {
+                void handleSaveCurrentDetail();
+              },
+            },
+            {
+              id: "dl-all",
+              label: "离线下载整单",
+              icon: <Download size={17} />,
+              onClick: () => {
+                void onDownloadBatch(activeDetail.title, activeDetail.tracks);
+              },
+            },
+          ]}
+        />
+      )}
 
       {/* Add Online Track to Local Playlist Modal */}
       {addModalTrack && (

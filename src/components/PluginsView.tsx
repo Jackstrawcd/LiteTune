@@ -9,6 +9,7 @@ import {
   Globe,
   Link2,
   Loader2,
+  MoreHorizontal,
   Plug,
   Plus,
   RefreshCw,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import type { LoadedPlugin } from "../services/pluginRuntime";
 import type { PluginSubscription } from "../types/music";
+import { ActionSheetModal } from "./TrackActionSheet";
 
 export interface PluginHealthStatus {
   ok: boolean;
@@ -71,6 +73,7 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
   const [singleUrl, setSingleUrl] = useState("");
   const [mirrorInput, setMirrorInput] = useState(ghMirror);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [showHeaderSheet, setShowHeaderSheet] = useState(false);
 
   const runBusy = async (key: string, fn: () => Promise<void>) => {
     setBusyAction(key);
@@ -111,14 +114,14 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
         </div>
         <div className="header-actions">
           <button
-            className="btn btn-secondary"
+            className="btn btn-secondary mobile-hide"
             onClick={() => runBusy("importFile", onImportLocalPlugin)}
             disabled={busyAction !== null}
           >
             <FileCode2 size={15} /> 导入本地 .js 插件
           </button>
           <button
-            className="btn btn-secondary"
+            className="btn btn-secondary mobile-hide"
             onClick={() => runBusy("restore", onRestoreBuiltins)}
             disabled={busyAction !== null}
           >
@@ -138,6 +141,14 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
               一键更新全部订阅
             </button>
           )}
+          <button
+            className="btn btn-secondary mobile-more-btn"
+            onClick={() => setShowHeaderSheet(true)}
+            disabled={busyAction !== null}
+            title="更多插件操作"
+          >
+            <MoreHorizontal size={16} />
+          </button>
         </div>
       </div>
 
@@ -156,15 +167,13 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
 
           <form className="inline-form" onSubmit={handleAddSub}>
             <input
-              className="text-input"
-              style={{ maxWidth: 180 }}
+              className="text-input plugin-input-name"
               placeholder="订阅名称（可选）"
               value={subName}
               onChange={(e) => setSubName(e.target.value)}
             />
             <input
-              className="text-input"
-              style={{ flex: 1 }}
+              className="text-input plugin-input-url"
               placeholder="粘贴 GitHub plugins.json 订阅链接，例如 https://raw.githubusercontent.com/.../plugins.json"
               value={subUrl}
               onChange={(e) => setSubUrl(e.target.value)}
@@ -187,74 +196,79 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
           <div className="mirror-row">
             <span style={{ fontSize: 12, color: "var(--text-muted)" }}>GitHub 加速前缀（可选）：</span>
             <input
-              className="text-input"
-              style={{ maxWidth: 260, padding: "6px 10px", fontSize: 12 }}
+              className="text-input plugin-input-mirror"
               placeholder="留空直连，或如 https://ghfast.top/"
               value={mirrorInput}
               onChange={(e) => setMirrorInput(e.target.value)}
             />
-            <button
-              className="btn btn-secondary"
-              style={{ padding: "5px 10px", fontSize: 12 }}
-              onClick={() => onSaveGhMirror(mirrorInput.trim())}
-            >
-              保存
-            </button>
-            <button
-              className="btn btn-secondary"
-              style={{ padding: "5px 10px", fontSize: 12 }}
-              onClick={() => {
-                setMirrorInput("https://ghfast.top/");
-                onSaveGhMirror("https://ghfast.top/");
-              }}
-            >
-              设为 ghfast.top
-            </button>
-            <button
-              className="btn btn-secondary"
-              style={{ padding: "5px 10px", fontSize: 12 }}
-              onClick={() => {
-                setMirrorInput("");
-                onSaveGhMirror("");
-              }}
-            >
-              直连
-            </button>
+            <div className="mirror-actions">
+              <button
+                className="btn btn-secondary"
+                style={{ padding: "5px 10px", fontSize: 12 }}
+                onClick={() => onSaveGhMirror(mirrorInput.trim())}
+              >
+                保存
+              </button>
+              <button
+                className="btn btn-secondary"
+                style={{ padding: "5px 10px", fontSize: 12 }}
+                onClick={() => {
+                  setMirrorInput("https://ghfast.top/");
+                  onSaveGhMirror("https://ghfast.top/");
+                }}
+              >
+                设为 ghfast.top
+              </button>
+              <button
+                className="btn btn-secondary"
+                style={{ padding: "5px 10px", fontSize: 12 }}
+                onClick={() => {
+                  setMirrorInput("");
+                  onSaveGhMirror("");
+                }}
+              >
+                直连
+              </button>
+            </div>
           </div>
 
           {subscriptions.length > 0 && (
             <div className="plugin-list" style={{ marginTop: 8 }}>
               {subscriptions.map((sub) => (
                 <div key={sub.id} className="plugin-row">
-                  <div className="track-main" style={{ flex: 1 }}>
-                    <div className="track-title">{sub.name}</div>
+                  <div className="track-main plugin-row-info">
+                    <div className="track-title">
+                      <span className="track-title-text">{sub.name}</span>
+                    </div>
                     <div className="track-artist">{sub.url}</div>
                   </div>
-                  <div style={{ fontSize: 11, color: "var(--text-subtle)" }}>
-                    {sub.lastUpdated > 0
-                      ? `上次同步 ${new Date(sub.lastUpdated).toLocaleString()}`
-                      : "未同步"}
+                  <div className="plugin-row-actions">
+                    <div style={{ fontSize: 11, color: "var(--text-subtle)", marginRight: "auto" }}>
+                      {sub.lastUpdated > 0
+                        ? `上次同步 ${new Date(sub.lastUpdated).toLocaleString()}`
+                        : "未同步"}
+                    </div>
+                    <button
+                      className="btn btn-secondary"
+                      style={{ padding: "6px 10px", fontSize: 12 }}
+                      disabled={busyAction !== null}
+                      onClick={() => runBusy(`sync_${sub.id}`, () => onSyncSubscription(sub))}
+                    >
+                      {busyAction === `sync_${sub.id}` ? (
+                        <Loader2 size={14} className="spin" />
+                      ) : (
+                        <RefreshCw size={14} />
+                      )}
+                      更新
+                    </button>
+                    <button
+                      className="btn-icon"
+                      onClick={() => onDeleteSubscription(sub.id)}
+                      title="移除订阅"
+                    >
+                      <Trash2 size={15} />
+                    </button>
                   </div>
-                  <button
-                    className="btn btn-secondary"
-                    style={{ padding: "6px 10px", fontSize: 12 }}
-                    disabled={busyAction !== null}
-                    onClick={() => runBusy(`sync_${sub.id}`, () => onSyncSubscription(sub))}
-                  >
-                    {busyAction === `sync_${sub.id}` ? (
-                      <Loader2 size={14} className="spin" />
-                    ) : (
-                      <RefreshCw size={14} />
-                    )}
-                    更新
-                  </button>
-                  <button
-                    className="btn-icon"
-                    onClick={() => onDeleteSubscription(sub.id)}
-                    title="移除订阅"
-                  >
-                    <Trash2 size={15} />
-                  </button>
                 </div>
               ))}
             </div>
@@ -271,8 +285,7 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
           </div>
           <form className="inline-form" onSubmit={handleInstallSingle}>
             <input
-              className="text-input"
-              style={{ flex: 1 }}
+              className="text-input plugin-input-url"
               placeholder="粘贴单个 MusicFree 插件 .js 直链..."
               value={singleUrl}
               onChange={(e) => setSingleUrl(e.target.value)}
@@ -344,15 +357,15 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
                   key={p.record.id}
                   className={`plugin-row ${p.record.enabled ? "" : "plugin-disabled"}`}
                 >
-                  <div className="track-main" style={{ flex: 1 }}>
+                  <div className="track-main plugin-row-info">
                     <div className="track-title">
-                      {p.record.name}
+                      <span className="track-title-text">{p.record.name}</span>
                       <span className="format-pill">v{p.record.version}</span>
-                      {p.capabilities.search && <span className="cap-chip">搜索</span>}
-                      {p.capabilities.topLists && <span className="cap-chip">榜单</span>}
-                      {p.capabilities.sheets && <span className="cap-chip">歌单</span>}
-                      {p.capabilities.lyric && <span className="cap-chip">歌词</span>}
-                      {p.capabilities.importSheet && <span className="cap-chip">导歌单</span>}
+                      {p.capabilities.search && <span className="cap-chip mobile-hide">搜索</span>}
+                      {p.capabilities.topLists && <span className="cap-chip mobile-hide">榜单</span>}
+                      {p.capabilities.sheets && <span className="cap-chip mobile-hide">歌单</span>}
+                      {p.capabilities.lyric && <span className="cap-chip mobile-hide">歌词</span>}
+                      {p.capabilities.importSheet && <span className="cap-chip mobile-hide">导歌单</span>}
                       {health && (
                         <span
                           className="cap-chip"
@@ -375,7 +388,7 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
                     </div>
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <div className="plugin-row-actions">
                     <button
                       className="btn-icon"
                       disabled={idx === 0}
@@ -427,6 +440,32 @@ export const PluginsView: React.FC<PluginsViewProps> = React.memo(({
           )}
         </section>
       </div>
+
+      {showHeaderSheet && (
+        <ActionSheetModal
+          title="音源插件操作"
+          subtitle="导入本地插件或恢复默认内置源"
+          onClose={() => setShowHeaderSheet(false)}
+          items={[
+            {
+              id: "import-local",
+              label: "导入本地 .js 插件文件",
+              icon: <FileCode2 size={17} />,
+              onClick: () => {
+                void runBusy("importFile", onImportLocalPlugin);
+              },
+            },
+            {
+              id: "restore-builtins",
+              label: "恢复内置示例音源",
+              icon: <RotateCcw size={17} />,
+              onClick: () => {
+                void runBusy("restore", onRestoreBuiltins);
+              },
+            },
+          ]}
+        />
+      )}
     </>
   );
 });

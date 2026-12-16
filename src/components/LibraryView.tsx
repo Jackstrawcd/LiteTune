@@ -13,6 +13,7 @@ import {
   ListPlus,
   ListStart,
   Loader2,
+  MoreHorizontal,
   Music2,
   Pencil,
   Play,
@@ -24,6 +25,8 @@ import {
   Upload,
 } from "lucide-react";
 import { formatDuration, getTrackCoverUrl } from "../services/tauriApi";
+import { CoverImage } from "./CoverImage";
+import { ActionSheetModal } from "./TrackActionSheet";
 import type {
   DownloadProgressEvent,
   NavTab,
@@ -110,6 +113,14 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [renameTarget, setRenameTarget] = useState<Playlist | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [addModalTrack, setAddModalTrack] = useState<Track | null>(null);
+  const [sheetTrackCtx, setSheetTrackCtx] = useState<{
+    list: Track[];
+    index: number;
+    track: Track;
+    inPlaylistId?: string;
+  } | null>(null);
+  const [showPlaylistMoreSheet, setShowPlaylistMoreSheet] = useState(false);
+  const [headerMoreSheet, setHeaderMoreSheet] = useState<"playlists" | "library" | null>(null);
   const [libraryFilter, setLibraryFilter] = useState<"all" | "local" | "online">("all");
   const [recentMode, setRecentMode] = useState<"recent" | "top">("recent");
   const [sortBy, setSortBy] = useState<SortBy>("default");
@@ -199,11 +210,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             >
               <div className="track-index">{isCurrent ? "▶" : idx + 1}</div>
               <div className="track-cover">
-                {coverUrl ? (
-                  <img src={coverUrl} alt={track.title} loading="lazy" />
-                ) : (
-                  <Music2 size={16} />
-                )}
+                <CoverImage src={coverUrl} variant="track" iconSize={16} />
               </div>
               <div className="track-main">
                 <div className="track-title">
@@ -221,14 +228,14 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     <span>MV</span>
                   </button>
                   {track.format && track.format !== "ref" && (
-                    <span className="format-pill">{track.format}</span>
+                    <span className="format-pill mobile-hide">{track.format}</span>
                   )}
                   {track.sourceType === "downloaded" ? (
-                    <span className="cap-chip">已离线</span>
+                    <span className="cap-chip mobile-hide">已离线</span>
                   ) : track.sourceType === "local" ? (
-                    <span className="cap-chip">本地</span>
+                    <span className="cap-chip mobile-hide">本地</span>
                   ) : (
-                    <span className="cap-chip cap-chip-online">在线</span>
+                    <span className="cap-chip cap-chip-online mobile-hide">在线</span>
                   )}
                   {tab === "recent" && track.playCount > 0 && (
                     <span className="cap-chip">听过 {track.playCount} 次</span>
@@ -239,68 +246,153 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               <div className="track-album">{track.album || "—"}</div>
               <div className="track-duration">{formatDuration(track.duration)}</div>
               <div className="track-actions" onClick={(e) => e.stopPropagation()}>
-                <button
-                  className="btn-icon"
-                  onClick={() => onPlayNextTrack(track)}
-                  title="下一首播放（插队）"
-                >
-                  <ListStart size={15} />
-                </button>
-                {!isOffline && (
+                <div className="desktop-row-actions">
                   <button
                     className="btn-icon"
-                    disabled={isDownloading}
-                    onClick={() => onDownloadTrack(track)}
-                    title={isDownloading ? `下载中 ${dlState?.percent || 0}%` : "离线下载"}
+                    onClick={() => onPlayNextTrack(track)}
+                    title="下一首播放（插队）"
                   >
-                    {isDownloading ? (
-                      <Loader2 size={15} className="spin" />
-                    ) : (
-                      <Download size={15} />
-                    )}
+                    <ListStart size={15} />
                   </button>
-                )}
-                {isOffline && track.sourceType === "downloaded" && (
-                  <span className="btn-icon active" title="已离线缓存">
-                    <CheckCircle2 size={15} />
-                  </span>
-                )}
-                <button
-                  className={`btn-icon ${track.isFavorite ? "heart-active" : ""}`}
-                  onClick={() => onToggleFavorite(track.id)}
-                  title="收藏"
-                >
-                  <Heart size={15} fill={track.isFavorite ? "currentColor" : "none"} />
-                </button>
-                <button
-                  className="btn-icon"
-                  onClick={() => setAddModalTrack(track)}
-                  title="添加到歌单"
-                >
-                  <ListPlus size={15} />
-                </button>
-                {opts?.inPlaylistId ? (
+                  {!isOffline && (
+                    <button
+                      className="btn-icon"
+                      disabled={isDownloading}
+                      onClick={() => onDownloadTrack(track)}
+                      title={isDownloading ? `下载中 ${dlState?.percent || 0}%` : "离线下载"}
+                    >
+                      {isDownloading ? (
+                        <Loader2 size={15} className="spin" />
+                      ) : (
+                        <Download size={15} />
+                      )}
+                    </button>
+                  )}
+                  {isOffline && track.sourceType === "downloaded" && (
+                    <span className="btn-icon active" title="已离线缓存">
+                      <CheckCircle2 size={15} />
+                    </span>
+                  )}
+                  <button
+                    className={`btn-icon ${track.isFavorite ? "heart-active" : ""}`}
+                    onClick={() => onToggleFavorite(track.id)}
+                    title="收藏"
+                  >
+                    <Heart size={15} fill={track.isFavorite ? "currentColor" : "none"} />
+                  </button>
                   <button
                     className="btn-icon"
-                    onClick={() => onRemoveTrackFromPlaylist(opts.inPlaylistId!, track.id)}
-                    title="从歌单移除"
+                    onClick={() => setAddModalTrack(track)}
+                    title="添加到歌单"
                   >
-                    <Trash2 size={15} />
+                    <ListPlus size={15} />
                   </button>
-                ) : (
-                  <button
-                    className="btn-icon"
-                    onClick={() => onDeleteTrack(track.id)}
-                    title="从曲库移除"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                )}
+                  {opts?.inPlaylistId ? (
+                    <button
+                      className="btn-icon"
+                      onClick={() => onRemoveTrackFromPlaylist(opts.inPlaylistId!, track.id)}
+                      title="从歌单移除"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  ) : (
+                    <button
+                      className="btn-icon"
+                      onClick={() => onDeleteTrack(track.id)}
+                      title="从曲库移除"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
+                <button
+                  className="btn-icon mobile-more-btn"
+                  onClick={() =>
+                    setSheetTrackCtx({
+                      list,
+                      index: idx,
+                      track,
+                      inPlaylistId: opts?.inPlaylistId,
+                    })
+                  }
+                  title="更多操作"
+                >
+                  <MoreHorizontal size={18} />
+                </button>
               </div>
             </div>
           );
         })}
       </div>
+    );
+  };
+
+  const renderTrackActionSheet = () => {
+    if (!sheetTrackCtx) return null;
+    const { list, index, track, inPlaylistId } = sheetTrackCtx;
+    const isOffline = Boolean(track.localPath) || downloadedIds.has(track.id);
+    const dlState = activeDownloads[track.id];
+    const isDownloading = dlState?.status === "downloading";
+
+    return (
+      <ActionSheetModal
+        title={track.title}
+        subtitle={track.artist}
+        onClose={() => setSheetTrackCtx(null)}
+        items={[
+          {
+            id: "next",
+            label: "下一首播放（插队）",
+            icon: <ListStart size={17} />,
+            onClick: () => onPlayNextTrack(track),
+          },
+          {
+            id: "mv",
+            label: "观看高清 MV",
+            icon: <Film size={17} />,
+            onClick: () => onPlayTrackMv(list, index),
+          },
+          {
+            id: "fav",
+            label: track.isFavorite ? "取消收藏" : "收藏到我喜欢的",
+            icon: <Heart size={17} fill={track.isFavorite ? "currentColor" : "none"} />,
+            active: track.isFavorite,
+            onClick: () => onToggleFavorite(track.id),
+          },
+          ...(!isOffline
+            ? [
+                {
+                  id: "dl",
+                  label: isDownloading ? `下载中 (${dlState?.percent || 0}%)` : "离线下载到本地",
+                  icon: <Download size={17} />,
+                  disabled: isDownloading,
+                  onClick: () => {
+                    void onDownloadTrack(track);
+                  },
+                },
+              ]
+            : []),
+          {
+            id: "add-pl",
+            label: "添加到歌单",
+            icon: <ListPlus size={17} />,
+            onClick: () => setAddModalTrack(track),
+          },
+          {
+            id: "del",
+            label: inPlaylistId ? "从歌单移除" : "从曲库移除",
+            icon: <Trash2 size={17} />,
+            danger: true,
+            onClick: () => {
+              if (inPlaylistId) {
+                void onRemoveTrackFromPlaylist(inPlaylistId, track.id);
+              } else {
+                onDeleteTrack(track.id);
+              }
+            },
+          },
+        ]}
+      />
     );
   };
 
@@ -340,11 +432,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                       )
                     }
                   >
-                    <Shuffle size={15} /> 随机播放
+                    <Shuffle size={15} />
+                    <span className="mobile-hide-label">随机播放</span>
                   </button>
                   {playlistTracks.some((t) => !t.localPath && !downloadedIds.has(t.id)) && (
                     <button
-                      className="btn btn-secondary"
+                      className="btn btn-secondary mobile-hide"
                       onClick={() =>
                         onDownloadBatch(
                           selectedPlaylist.name,
@@ -358,7 +451,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 </>
               )}
               <button
-                className="btn btn-secondary"
+                className="btn btn-secondary mobile-hide"
                 onClick={() => {
                   setRenameTarget(selectedPlaylist);
                   setRenameValue(selectedPlaylist.name);
@@ -368,26 +461,33 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 <Pencil size={14} /> 重命名
               </button>
               <button
-                className="btn btn-secondary"
+                className="btn btn-secondary mobile-hide"
                 onClick={() => onExportPlaylist(selectedPlaylist, "json")}
                 title="导出 JSON 歌单（跨 Android / Mac 互传）"
               >
                 <Download size={15} /> 导出 JSON
               </button>
               <button
-                className="btn btn-secondary"
+                className="btn btn-secondary mobile-hide"
                 onClick={() => onExportPlaylist(selectedPlaylist, "m3u")}
               >
                 <Download size={15} /> 导出 M3U
               </button>
               <button
-                className="btn btn-danger"
+                className="btn btn-danger mobile-hide"
                 onClick={async () => {
                   await onDeletePlaylist(selectedPlaylist.id);
                   onSelectPlaylist(null);
                 }}
               >
                 <Trash2 size={15} /> 删除歌单
+              </button>
+              <button
+                className="btn btn-secondary mobile-more-btn"
+                onClick={() => setShowPlaylistMoreSheet(true)}
+                title="更多歌单操作"
+              >
+                <MoreHorizontal size={16} />
               </button>
             </div>
           </div>
@@ -409,6 +509,68 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           <div className="scroll-area">
             {renderTrackList(applySort(playlistTracks), { inPlaylistId: selectedPlaylist.id })}
           </div>
+
+          {showPlaylistMoreSheet && (
+            <ActionSheetModal
+              title={selectedPlaylist.name}
+              subtitle={`共 ${playlistTracks.length} 首曲目`}
+              onClose={() => setShowPlaylistMoreSheet(false)}
+              items={[
+                ...(playlistTracks.some((t) => !t.localPath && !downloadedIds.has(t.id))
+                  ? [
+                      {
+                        id: "dl-all",
+                        label: "离线下载整单",
+                        icon: <Download size={17} />,
+                        onClick: () => {
+                          void onDownloadBatch(
+                            selectedPlaylist.name,
+                            playlistTracks.filter((t) => !t.localPath && !downloadedIds.has(t.id))
+                          );
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  id: "rename",
+                  label: "重命名歌单",
+                  icon: <Pencil size={17} />,
+                  onClick: () => {
+                    setRenameTarget(selectedPlaylist);
+                    setRenameValue(selectedPlaylist.name);
+                  },
+                },
+                {
+                  id: "exp-json",
+                  label: "导出 JSON 歌单",
+                  icon: <Download size={17} />,
+                  onClick: () => {
+                    void onExportPlaylist(selectedPlaylist, "json");
+                  },
+                },
+                {
+                  id: "exp-m3u",
+                  label: "导出 M3U 歌单",
+                  icon: <Download size={17} />,
+                  onClick: () => {
+                    void onExportPlaylist(selectedPlaylist, "m3u");
+                  },
+                },
+                {
+                  id: "del-pl",
+                  label: "删除歌单",
+                  icon: <Trash2 size={17} />,
+                  danger: true,
+                  onClick: async () => {
+                    await onDeletePlaylist(selectedPlaylist.id);
+                    onSelectPlaylist(null);
+                  },
+                },
+              ]}
+            />
+          )}
+
+          {renderTrackActionSheet()}
 
           {renameTarget && (
             <div className="modal-backdrop" onClick={() => setRenameTarget(null)}>
@@ -482,13 +644,21 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           </div>
           <div className="header-actions">
             <button className="btn btn-primary" onClick={onOpenImportWizard}>
-              <Sparkles size={15} /> 外部歌单跨源导入
+              <Sparkles size={15} />
+              <span>外部歌单<span className="mobile-hide-label">跨源</span>导入</span>
             </button>
-            <button className="btn btn-secondary" onClick={onImportPlaylist}>
+            <button className="btn btn-secondary mobile-hide" onClick={onImportPlaylist}>
               <Upload size={15} /> 导入本地文件 (JSON/M3U)
             </button>
             <button className="btn btn-secondary" onClick={() => setShowCreateModal(true)}>
               <Plus size={15} /> 新建歌单
+            </button>
+            <button
+              className="btn btn-secondary mobile-more-btn"
+              onClick={() => setHeaderMoreSheet("playlists")}
+              title="更多歌单导入操作"
+            >
+              <MoreHorizontal size={16} />
             </button>
           </div>
         </div>
@@ -554,6 +724,24 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             </form>
           </div>
         )}
+
+        {headerMoreSheet === "playlists" && (
+          <ActionSheetModal
+            title="歌单操作"
+            subtitle="导入本地 JSON / M3U 歌单文件"
+            onClose={() => setHeaderMoreSheet(null)}
+            items={[
+              {
+                id: "import-local-pl",
+                label: "导入本地文件 (JSON / M3U)",
+                icon: <Upload size={17} />,
+                onClick: () => {
+                  void onImportPlaylist();
+                },
+              },
+            ]}
+          />
+        )}
       </>
     );
   }
@@ -590,8 +778,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                       true
                     )
                   }
+                  title="随机播放"
                 >
-                  <Shuffle size={15} /> 随机播放
+                  <Shuffle size={15} />
+                  <span className="mobile-hide-label">随机播放</span>
                 </button>
               </>
             )}
@@ -603,8 +793,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     void onClearRecentHistory();
                   }
                 }}
+                title="清空记录"
               >
-                <Trash2 size={14} /> 清空记录
+                <Trash2 size={14} />
+                <span className="mobile-hide-label">清空记录</span>
               </button>
             )}
           </div>
@@ -628,6 +820,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         </div>
 
         <div className="scroll-area">{renderTrackList(activeHistory)}</div>
+
+        {renderTrackActionSheet()}
 
         {addModalTrack && (
           <div className="modal-backdrop" onClick={() => setAddModalTrack(null)}>
@@ -708,8 +902,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     true
                   )
                 }
+                title="随机播放"
               >
-                <Shuffle size={15} /> 随机播放
+                <Shuffle size={15} />
+                <span className="mobile-hide-label">随机播放</span>
               </button>
             </>
           )}
@@ -717,8 +913,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             <button
               className="btn btn-secondary"
               onClick={() => onDownloadBatch("我喜欢的音乐", undownloadedFavs)}
+              title={`离线下载喜欢 (${undownloadedFavs.length})`}
             >
-              <Download size={15} /> 离线下载喜欢 ({undownloadedFavs.length})
+              <Download size={15} />
+              <span>离线<span className="mobile-hide-label">下载喜欢</span> ({undownloadedFavs.length})</span>
             </button>
           )}
           {!isFav && (
@@ -728,21 +926,29 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 onClick={onScanFolder}
                 disabled={isScanning}
               >
-                <FolderPlus size={15} /> 扫描文件夹
+                <FolderPlus size={15} /> 扫描<span className="mobile-hide-label">文件夹</span>
               </button>
               <button
-                className="btn btn-secondary"
+                className="btn btn-secondary mobile-hide"
                 onClick={onImportFiles}
                 disabled={isScanning}
               >
                 <FileAudio size={15} /> 导入音频
+              </button>
+              <button
+                className="btn btn-secondary mobile-more-btn"
+                onClick={() => setHeaderMoreSheet("library")}
+                disabled={isScanning}
+                title="更多曲库操作"
+              >
+                <MoreHorizontal size={16} />
               </button>
             </>
           )}
         </div>
       </div>
 
-      <div className="toolbar">
+      <div className="toolbar library-toolbar">
         <div className="search-box">
           <Search size={15} color="#666e82" />
           <input
@@ -751,42 +957,67 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             onChange={(e) => onSearchChange(e.target.value)}
           />
         </div>
-        {!isFav && (
-          <div className="library-filter-pills">
-            <button
-              className={`tag-chip ${libraryFilter === "all" ? "active" : ""}`}
-              onClick={() => setLibraryFilter("all")}
-            >
-              全部 ({tracks.length})
-            </button>
-            <button
-              className={`tag-chip ${libraryFilter === "local" ? "active" : ""}`}
-              onClick={() => setLibraryFilter("local")}
-            >
-              本地/已离线
-            </button>
-            <button
-              className={`tag-chip ${libraryFilter === "online" ? "active" : ""}`}
-              onClick={() => setLibraryFilter("online")}
-            >
-              在线收藏
-            </button>
-          </div>
-        )}
-        <select
-          className="select-input"
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as SortBy)}
-          style={{ maxWidth: 144 }}
-        >
-          <option value="default">最近添加</option>
-          <option value="title">按歌名 A-Z</option>
-          <option value="plays">按播放次数</option>
-          <option value="duration">按曲目时长</option>
-        </select>
+        <div className="library-toolbar-row2">
+          {!isFav && (
+            <div className="library-filter-pills">
+              <button
+                className={`tag-chip ${libraryFilter === "all" ? "active" : ""}`}
+                onClick={() => setLibraryFilter("all")}
+              >
+                全部 ({tracks.length})
+              </button>
+              <button
+                className={`tag-chip ${libraryFilter === "local" ? "active" : ""}`}
+                onClick={() => setLibraryFilter("local")}
+              >
+                本地/已离线
+              </button>
+              <button
+                className={`tag-chip ${libraryFilter === "online" ? "active" : ""}`}
+                onClick={() => setLibraryFilter("online")}
+              >
+                在线收藏
+              </button>
+            </div>
+          )}
+          <select
+            className="select-input library-sort-select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortBy)}
+          >
+            <option value="default">最近添加</option>
+            <option value="title">按歌名 A-Z</option>
+            <option value="plays">按播放次数</option>
+            <option value="duration">按曲目时长</option>
+          </select>
+        </div>
       </div>
 
       <div className="scroll-area">{renderTrackList(displayedTracks)}</div>
+
+      {headerMoreSheet === "library" && (
+        <ActionSheetModal
+          title="本地曲库操作"
+          subtitle="导入本地音频文件"
+          onClose={() => setHeaderMoreSheet(null)}
+          items={[
+            {
+              id: "import-audio",
+              label: "导入本地音频文件 (MP3/FLAC/M4A...)",
+              icon: <FileAudio size={17} />,
+              onClick: onImportFiles,
+            },
+            {
+              id: "scan-folder",
+              label: "扫描本地音乐文件夹",
+              icon: <FolderPlus size={17} />,
+              onClick: onScanFolder,
+            },
+          ]}
+        />
+      )}
+
+      {renderTrackActionSheet()}
 
       {addModalTrack && (
         <div className="modal-backdrop" onClick={() => setAddModalTrack(null)}>

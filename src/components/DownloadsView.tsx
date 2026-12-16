@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   CheckCircle2,
   Download,
@@ -6,7 +6,7 @@ import {
   HardDrive,
   Heart,
   Loader2,
-  Music2,
+  MoreHorizontal,
   Play,
   Shuffle,
   Trash2,
@@ -19,6 +19,8 @@ import type {
   ServerInfo,
   Track,
 } from "../types/music";
+import { CoverImage } from "./CoverImage";
+import { ActionSheetModal } from "./TrackActionSheet";
 
 interface DownloadsViewProps {
   downloadDir: string;
@@ -59,6 +61,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
   onToggleFavorite,
   onRemoveDownloaded,
 }) => {
+  const [sheetTrack, setSheetTrack] = useState<Track | null>(null);
   const activeList = Object.values(activeDownloads).filter(
     (d) => d.status === "downloading"
   );
@@ -90,13 +93,20 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
                     true
                   )
                 }
+                title="随机播放"
               >
-                <Shuffle size={15} /> 随机播放
+                <Shuffle size={15} />
+                <span className="mobile-hide-label">随机播放</span>
               </button>
             </>
           )}
-          <button className="btn btn-secondary" onClick={onChangeDownloadDir}>
-            <FolderOpen size={15} /> 更改下载目录
+          <button
+            className="btn btn-secondary"
+            onClick={onChangeDownloadDir}
+            title="更改下载目录"
+          >
+            <FolderOpen size={15} />
+            <span className="mobile-hide-label">更改下载目录</span>
           </button>
         </div>
       </div>
@@ -113,7 +123,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
               <span>（封面缓存 {formatBytes(storageStats.coverCacheBytes)}）</span>
             )}
           </span>
-          <span>
+          <span className="mobile-hide">
             路径：<code>{downloadDir || "默认音乐目录"}</code>
           </span>
         </div>
@@ -199,16 +209,12 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
                 >
                   <div className="track-index">{isCurrent ? "▶" : idx + 1}</div>
                   <div className="track-cover">
-                    {coverUrl ? (
-                      <img src={coverUrl} alt={track.title} loading="lazy" />
-                    ) : (
-                      <Music2 size={16} />
-                    )}
+                    <CoverImage src={coverUrl} variant="track" iconSize={16} />
                   </div>
                   <div className="track-main">
                     <div className="track-title">
-                      {track.title}
-                      <span className="cap-chip">
+                      <span className="track-title-text">{track.title}</span>
+                      <span className="cap-chip mobile-hide">
                         <CheckCircle2 size={10} style={{ verticalAlign: "-1px", marginRight: 3 }} />
                         已离线 {track.format.toUpperCase()}
                       </span>
@@ -218,19 +224,28 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
                   <div className="track-album">{track.album || "离线缓存"}</div>
                   <div className="track-duration">{formatDuration(track.duration)}</div>
                   <div className="track-actions" onClick={(e) => e.stopPropagation()}>
+                    <div className="desktop-row-actions">
+                      <button
+                        className={`btn-icon ${track.isFavorite ? "heart-active" : ""}`}
+                        onClick={() => onToggleFavorite(track.id)}
+                        title="收藏"
+                      >
+                        <Heart size={15} fill={track.isFavorite ? "currentColor" : "none"} />
+                      </button>
+                      <button
+                        className="btn-icon"
+                        onClick={() => onRemoveDownloaded(track.id)}
+                        title="删除离线缓存文件"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
                     <button
-                      className={`btn-icon ${track.isFavorite ? "heart-active" : ""}`}
-                      onClick={() => onToggleFavorite(track.id)}
-                      title="收藏"
+                      className="btn-icon mobile-more-btn"
+                      onClick={() => setSheetTrack(track)}
+                      title="更多操作"
                     >
-                      <Heart size={15} fill={track.isFavorite ? "currentColor" : "none"} />
-                    </button>
-                    <button
-                      className="btn-icon"
-                      onClick={() => onRemoveDownloaded(track.id)}
-                      title="删除离线缓存文件"
-                    >
-                      <Trash2 size={15} />
+                      <MoreHorizontal size={18} />
                     </button>
                   </div>
                 </div>
@@ -239,6 +254,32 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
           </div>
         )}
       </div>
+
+      {sheetTrack && (
+        <ActionSheetModal
+          title={sheetTrack.title}
+          subtitle={sheetTrack.artist}
+          onClose={() => setSheetTrack(null)}
+          items={[
+            {
+              id: "fav",
+              label: sheetTrack.isFavorite ? "取消收藏" : "收藏到我喜欢的",
+              icon: <Heart size={17} fill={sheetTrack.isFavorite ? "currentColor" : "none"} />,
+              active: sheetTrack.isFavorite,
+              onClick: () => onToggleFavorite(sheetTrack.id),
+            },
+            {
+              id: "del",
+              label: "删除本地离线缓存",
+              icon: <Trash2 size={17} />,
+              danger: true,
+              onClick: () => {
+                void onRemoveDownloaded(sheetTrack.id);
+              },
+            },
+          ]}
+        />
+      )}
     </>
   );
 });

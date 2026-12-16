@@ -327,6 +327,21 @@ export function getCustomBgUrl(
   )}&v=${encodeURIComponent(version)}`;
 }
 
+export function normalizeRemoteImageUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("//")) return `https:${trimmed}`;
+  if (
+    trimmed.startsWith("http://") &&
+    !trimmed.startsWith("http://127.0.0.1") &&
+    !trimmed.startsWith("http://localhost")
+  ) {
+    return `https://${trimmed.slice(7)}`;
+  }
+  return trimmed;
+}
+
 export function getTrackCoverUrl(
   track: Track,
   serverInfo: ServerInfo | null
@@ -336,7 +351,7 @@ export function getTrackCoverUrl(
       track.id
     )}?token=${encodeURIComponent(serverInfo.token)}`;
   }
-  return track.coverUrl || null;
+  return normalizeRemoteImageUrl(track.coverUrl);
 }
 
 export async function fetchTrackLyrics(

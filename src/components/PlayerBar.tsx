@@ -4,7 +4,6 @@ import {
   Heart,
   ListMusic,
   Moon,
-  Music2,
   Pause,
   Play,
   Repeat,
@@ -20,6 +19,8 @@ import { getSoundEffectPreset, type SoundEffectId } from "../services/audioEffec
 import { isAndroidNativeAudio } from "../services/nativeCarAudio";
 import { formatDuration, getTrackCoverUrl } from "../services/tauriApi";
 import type { PlayMode, ServerInfo, Track } from "../types/music";
+import { CoverImage } from "./CoverImage";
+import { MarqueeText } from "./MarqueeText";
 
 interface PlayerBarProps {
   track: Track | null;
@@ -92,10 +93,13 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
 
       <div className="player-track-info" onClick={onOpenFullPlayer}>
         <div className={`player-cover ${isPlaying ? "playing" : ""}`}>
-          {coverUrl ? <img src={coverUrl} alt={track?.title} /> : <Music2 size={20} />}
+          <CoverImage src={coverUrl} variant="track" iconSize={20} />
         </div>
         <div className="track-main">
-          <div className="track-title">{track ? track.title : "LiteTune 就绪"}</div>
+          <MarqueeText
+            text={track ? track.title : "LiteTune 就绪"}
+            className="track-title"
+          />
           <div className="track-artist">
             {track ? track.artist : "点击任意歌曲开始播放"}
           </div>
@@ -136,7 +140,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             )}
           </button>
 
-          <button className="btn-icon mobile-hide" onClick={onPrev} title="上一曲">
+          <button className="btn-icon" onClick={onPrev} title="上一曲">
             <SkipBack size={18} />
           </button>
 

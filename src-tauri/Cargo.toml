@@ -1,6 +1,6 @@
 [package]
 name = "litetune"
-version = "1.0.0"
+version = "1.0.1"
 description = "Lightweight ad-free cross-platform music player with car Bluetooth & plugin support"
 authors = ["LiteTune"]
 edition = "2021"

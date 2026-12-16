@@ -27,6 +27,9 @@ import { getSoundEffectPreset, type SoundEffectId } from "../services/audioEffec
 import { isAndroidNativeAudio } from "../services/nativeCarAudio";
 import { cleanSongKeyword, resolveTrackMvUrl } from "../services/pluginRuntime";
 import { formatDuration, getTrackCoverUrl } from "../services/tauriApi";
+import { AmbientWaveCanvas } from "./AmbientWaveCanvas";
+import { CoverImage } from "./CoverImage";
+import { MarqueeText } from "./MarqueeText";
 import type {
   DownloadProgressEvent,
   LyricLine,
@@ -78,8 +81,6 @@ interface FullPlayerProps {
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
-
-const SPECTRUM_DELAYS = [0, 0.18, 0.35, 0.1, 0.42, 0.25, 0.08, 0.38, 0.15, 0.48, 0.22, 0.31];
 
 export const FullPlayer: React.FC<FullPlayerProps> = ({
   track,
@@ -339,6 +340,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({
       <div className={`full-aurora-orb orb-1 ${effectivePlaying ? "alive" : ""}`} aria-hidden="true" />
       <div className={`full-aurora-orb orb-2 ${effectivePlaying ? "alive" : ""}`} aria-hidden="true" />
       <div className="full-player-scrim" aria-hidden="true" />
+      <AmbientWaveCanvas isPlaying={effectivePlaying} hidden={mvMode} />
 
       <div className="full-player-inner">
         {/* Top Bar */}
@@ -461,9 +463,10 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({
             </div>
 
             <div className="mv-meta-bar">
-              <div className="full-track-title" style={{ fontSize: 18 }}>
-                {mvTitle || track?.title || "MV 播放"}
-              </div>
+              <MarqueeText
+                text={mvTitle || track?.title || "MV 播放"}
+                className="full-track-title mv-track-title"
+              />
               {activeLyricText && (
                 <div className="mv-lyric-sub">{activeLyricText}</div>
               )}
@@ -489,13 +492,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({
                     <div className="vinyl-grooves" />
                     <div className="vinyl-sheen" />
                     <div className="vinyl-cover">
-                      {coverUrl ? (
-                        <img src={coverUrl} alt={track?.title || "cover"} />
-                      ) : (
-                        <div className="vinyl-cover-placeholder">
-                          <Disc3 size={56} color="var(--accent)" />
-                        </div>
-                      )}
+                      <CoverImage src={coverUrl} variant="disc" iconSize={56} />
                     </div>
                     <div className="vinyl-spindle" />
                   </div>
@@ -503,25 +500,14 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({
               </div>
 
               <div className="full-track-meta">
-                <h2 className="full-track-title">{track ? track.title : "暂未播放音乐"}</h2>
+                <MarqueeText
+                  text={track ? track.title : "暂未播放音乐"}
+                  className="full-track-title"
+                />
                 <div className="full-track-artist">
                   {track
                     ? `${track.artist}${track.album ? ` · ${track.album}` : ""}`
                     : "挑选一首喜欢的歌开始播放"}
-                </div>
-
-                {/* Live Animated Rhythm Spectrum Visualizer */}
-                <div
-                  className={`full-spectrum ${isPlaying ? "playing" : ""}`}
-                  aria-hidden="true"
-                >
-                  {SPECTRUM_DELAYS.map((delay, i) => (
-                    <span
-                      key={i}
-                      className="full-spectrum-bar"
-                      style={{ animationDelay: `${delay}s` }}
-                    />
-                  ))}
                 </div>
 
                 {activeLyricText && (
