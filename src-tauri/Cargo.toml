@@ -1,0 +1,37 @@
+[package]
+name = "litetune"
+version = "1.0.0"
+description = "Lightweight ad-free cross-platform music player with car Bluetooth & plugin support"
+authors = ["LiteTune"]
+edition = "2021"
+
+[lib]
+name = "litetune_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+lofty = "0.22"
+walkdir = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "fs", "sync", "macros", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+flate2 = "1"
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
+urlencoding = "2"
+sha2 = "0.10"
+base64 = "0.22"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

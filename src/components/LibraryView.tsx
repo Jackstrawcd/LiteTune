@@ -1,0 +1,865 @@
+import React, { useState } from "react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  Download,
+  FileAudio,
+  Film,
+  Flame,
+  FolderPlus,
+  Heart,
+  ListMusic,
+  ListPlus,
+  ListStart,
+  Loader2,
+  Music2,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Shuffle,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { formatDuration, getTrackCoverUrl } from "../services/tauriApi";
+import type {
+  DownloadProgressEvent,
+  NavTab,
+  Playlist,
+  ServerInfo,
+  Track,
+} from "../types/music";
+
+type SortBy = "default" | "title" | "plays" | "duration";
+
+interface LibraryViewProps {
+  tab: Extract<NavTab, "library" | "favorites" | "recent" | "playlists">;
+  tracks: Track[];
+  recentTracks: Track[];
+  mostPlayedTracks: Track[];
+  playlists: Playlist[];
+  selectedPlaylist: Playlist | null;
+  playlistTracks: Track[];
+  currentTrackId: string | null;
+  serverInfo: ServerInfo | null;
+  searchQuery: string;
+  isScanning: boolean;
+  downloadedIds: Set<string>;
+  activeDownloads: Record<string, DownloadProgressEvent>;
+  onSearchChange: (q: string) => void;
+  onScanFolder: () => void;
+  onImportFiles: () => void;
+  onPlayTrackList: (list: Track[], startIndex: number, shuffle?: boolean) => void;
+  onPlayTrackMv: (list: Track[], startIndex: number) => void;
+  onPlayNextTrack: (track: Track) => void;
+  onToggleFavorite: (trackId: string) => void;
+  onDownloadTrack: (track: Track) => Promise<void>;
+  onDownloadBatch: (label: string, tracks: Track[]) => Promise<void>;
+  onDeleteTrack: (trackId: string) => void;
+  onClearRecentHistory: () => Promise<void>;
+  onSelectPlaylist: (pl: Playlist | null) => void;
+  onCreatePlaylist: (name: string) => Promise<void>;
+  onRenamePlaylist: (playlistId: string, name: string) => Promise<void>;
+  onDeletePlaylist: (playlistId: string) => Promise<void>;
+  onAddTrackToPlaylist: (playlistId: string, trackId: string) => Promise<void>;
+  onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => Promise<void>;
+  onExportPlaylist: (playlist: Playlist, format: "json" | "m3u") => Promise<void>;
+  onImportPlaylist: () => Promise<void>;
+  onOpenImportWizard: () => void;
+}
+
+export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
+  tab,
+  tracks,
+  recentTracks,
+  mostPlayedTracks,
+  playlists,
+  selectedPlaylist,
+  playlistTracks,
+  currentTrackId,
+  serverInfo,
+  searchQuery,
+  isScanning,
+  downloadedIds,
+  activeDownloads,
+  onSearchChange,
+  onScanFolder,
+  onImportFiles,
+  onPlayTrackList,
+  onPlayTrackMv,
+  onPlayNextTrack,
+  onToggleFavorite,
+  onDownloadTrack,
+  onDownloadBatch,
+  onDeleteTrack,
+  onClearRecentHistory,
+  onSelectPlaylist,
+  onCreatePlaylist,
+  onRenamePlaylist,
+  onDeletePlaylist,
+  onAddTrackToPlaylist,
+  onRemoveTrackFromPlaylist,
+  onExportPlaylist,
+  onImportPlaylist,
+  onOpenImportWizard,
+}) => {
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newPlaylistName, setNewPlaylistName] = useState("");
+  const [renameTarget, setRenameTarget] = useState<Playlist | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [addModalTrack, setAddModalTrack] = useState<Track | null>(null);
+  const [libraryFilter, setLibraryFilter] = useState<"all" | "local" | "online">("all");
+  const [recentMode, setRecentMode] = useState<"recent" | "top">("recent");
+  const [sortBy, setSortBy] = useState<SortBy>("default");
+
+  const applySort = (list: Track[]): Track[] => {
+    if (sortBy === "default") return list;
+    const copy = [...list];
+    if (sortBy === "title") {
+      copy.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+    } else if (sortBy === "plays") {
+      copy.sort((a, b) => (b.playCount || 0) - (a.playCount || 0));
+    } else if (sortBy === "duration") {
+      copy.sort((a, b) => (b.duration || 0) - (a.duration || 0));
+    }
+    return copy;
+  };
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget || !renameValue.trim()) return;
+    await onRenamePlaylist(renameTarget.id, renameValue.trim());
+    setRenameTarget(null);
+    setRenameValue("");
+  };
+
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPlaylistName.trim()) return;
+    await onCreatePlaylist(newPlaylistName.trim());
+    setNewPlaylistName("");
+    setShowCreateModal(false);
+  };
+
+  const renderTrackList = (
+    list: Track[],
+    opts?: { inPlaylistId?: string }
+  ) => {
+    if (list.length === 0) {
+      return (
+        <div className="empty-state">
+          <Music2 size={44} color="#556074" />
+          <h3>
+            {tab === "favorites"
+              ? "还没有收藏的歌曲"
+              : tab === "recent"
+              ? "还没有播放记录"
+              : opts?.inPlaylistId
+              ? "这个歌单还没有歌曲"
+              : "曲库为空"}
+          </h3>
+          <p>
+            {tab === "library"
+              ? "点击右上角「扫描文件夹」或「导入音频」，即可极速读取 MP3 / FLAC / M4A / WAV / OGG 及内嵌封面与同目录 LRC 歌词。"
+              : tab === "favorites"
+              ? "在歌曲列表或播放条点击红心图标，即可将歌曲加入收藏。"
+              : tab === "recent"
+              ? "播放过的在线歌曲与本地歌曲都会自动记录在这里，方便随时回听。"
+              : "可以在「本地曲库」中将喜欢的歌曲加入此歌单。"}
+          </p>
+          {tab === "library" && (
+            <button className="btn btn-primary" onClick={onScanFolder}>
+              <FolderPlus size={16} /> 选择音乐文件夹
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="track-list">
+        {list.map((track, idx) => {
+          const isCurrent = track.id === currentTrackId;
+          const coverUrl = getTrackCoverUrl(track, serverInfo);
+          const isOffline = Boolean(track.localPath) || downloadedIds.has(track.id);
+          const dlState = activeDownloads[track.id];
+          const isDownloading = dlState?.status === "downloading";
+          const isDirectMv =
+            track.sourceId === "builtin_bilibili_music" ||
+            /\bmv\b/i.test(track.title) ||
+            /bilibili/i.test(track.sourceId || "");
+
+          return (
+            <div
+              key={track.id}
+              className={`track-row ${isCurrent ? "playing" : ""}`}
+              onClick={() => onPlayTrackList(list, idx, false)}
+            >
+              <div className="track-index">{isCurrent ? "▶" : idx + 1}</div>
+              <div className="track-cover">
+                {coverUrl ? (
+                  <img src={coverUrl} alt={track.title} loading="lazy" />
+                ) : (
+                  <Music2 size={16} />
+                )}
+              </div>
+              <div className="track-main">
+                <div className="track-title">
+                  <span className="track-title-text">{track.title}</span>
+                  <button
+                    type="button"
+                    className={`mv-badge-btn ${isDirectMv ? "direct" : ""}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPlayTrackMv(list, idx);
+                    }}
+                    title={isDirectMv ? "一键观看本曲高清 MV" : "搜索并播放本曲 MV"}
+                  >
+                    <Film size={10} />
+                    <span>MV</span>
+                  </button>
+                  {track.format && track.format !== "ref" && (
+                    <span className="format-pill">{track.format}</span>
+                  )}
+                  {track.sourceType === "downloaded" ? (
+                    <span className="cap-chip">已离线</span>
+                  ) : track.sourceType === "local" ? (
+                    <span className="cap-chip">本地</span>
+                  ) : (
+                    <span className="cap-chip cap-chip-online">在线</span>
+                  )}
+                  {tab === "recent" && track.playCount > 0 && (
+                    <span className="cap-chip">听过 {track.playCount} 次</span>
+                  )}
+                </div>
+                <div className="track-artist">{track.artist}</div>
+              </div>
+              <div className="track-album">{track.album || "—"}</div>
+              <div className="track-duration">{formatDuration(track.duration)}</div>
+              <div className="track-actions" onClick={(e) => e.stopPropagation()}>
+                <button
+                  className="btn-icon"
+                  onClick={() => onPlayNextTrack(track)}
+                  title="下一首播放（插队）"
+                >
+                  <ListStart size={15} />
+                </button>
+                {!isOffline && (
+                  <button
+                    className="btn-icon"
+                    disabled={isDownloading}
+                    onClick={() => onDownloadTrack(track)}
+                    title={isDownloading ? `下载中 ${dlState?.percent || 0}%` : "离线下载"}
+                  >
+                    {isDownloading ? (
+                      <Loader2 size={15} className="spin" />
+                    ) : (
+                      <Download size={15} />
+                    )}
+                  </button>
+                )}
+                {isOffline && track.sourceType === "downloaded" && (
+                  <span className="btn-icon active" title="已离线缓存">
+                    <CheckCircle2 size={15} />
+                  </span>
+                )}
+                <button
+                  className={`btn-icon ${track.isFavorite ? "heart-active" : ""}`}
+                  onClick={() => onToggleFavorite(track.id)}
+                  title="收藏"
+                >
+                  <Heart size={15} fill={track.isFavorite ? "currentColor" : "none"} />
+                </button>
+                <button
+                  className="btn-icon"
+                  onClick={() => setAddModalTrack(track)}
+                  title="添加到歌单"
+                >
+                  <ListPlus size={15} />
+                </button>
+                {opts?.inPlaylistId ? (
+                  <button
+                    className="btn-icon"
+                    onClick={() => onRemoveTrackFromPlaylist(opts.inPlaylistId!, track.id)}
+                    title="从歌单移除"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                ) : (
+                  <button
+                    className="btn-icon"
+                    onClick={() => onDeleteTrack(track.id)}
+                    title="从曲库移除"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  // Playlists Overview or Detail
+  if (tab === "playlists") {
+    if (selectedPlaylist) {
+      return (
+        <>
+          <div className="page-header">
+            <div className="page-title-wrap">
+              <button
+                className="btn btn-secondary"
+                style={{ marginBottom: 8, padding: "5px 10px" }}
+                onClick={() => onSelectPlaylist(null)}
+              >
+                <ArrowLeft size={14} /> 返回全部歌单
+              </button>
+              <h1>{selectedPlaylist.name}</h1>
+              <div className="page-subtitle">共 {playlistTracks.length} 首曲目</div>
+            </div>
+            <div className="header-actions">
+              {playlistTracks.length > 0 && (
+                <>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => onPlayTrackList(playlistTracks, 0, false)}
+                  >
+                    <Play size={15} fill="currentColor" /> 播放全部
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() =>
+                      onPlayTrackList(
+                        playlistTracks,
+                        Math.floor(Math.random() * playlistTracks.length),
+                        true
+                      )
+                    }
+                  >
+                    <Shuffle size={15} /> 随机播放
+                  </button>
+                  {playlistTracks.some((t) => !t.localPath && !downloadedIds.has(t.id)) && (
+                    <button
+                      className="btn btn-secondary"
+                      onClick={() =>
+                        onDownloadBatch(
+                          selectedPlaylist.name,
+                          playlistTracks.filter((t) => !t.localPath && !downloadedIds.has(t.id))
+                        )
+                      }
+                    >
+                      <Download size={15} /> 离线下载整单
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setRenameTarget(selectedPlaylist);
+                  setRenameValue(selectedPlaylist.name);
+                }}
+                title="重命名歌单"
+              >
+                <Pencil size={14} /> 重命名
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() => onExportPlaylist(selectedPlaylist, "json")}
+                title="导出 JSON 歌单（跨 Android / Mac 互传）"
+              >
+                <Download size={15} /> 导出 JSON
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() => onExportPlaylist(selectedPlaylist, "m3u")}
+              >
+                <Download size={15} /> 导出 M3U
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={async () => {
+                  await onDeletePlaylist(selectedPlaylist.id);
+                  onSelectPlaylist(null);
+                }}
+              >
+                <Trash2 size={15} /> 删除歌单
+              </button>
+            </div>
+          </div>
+
+          <div className="toolbar" style={{ paddingTop: 4, paddingBottom: 4, justifyContent: "flex-end" }}>
+            <select
+              className="select-input"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortBy)}
+              style={{ maxWidth: 150 }}
+            >
+              <option value="default">默认排序</option>
+              <option value="title">按歌名 A-Z</option>
+              <option value="plays">按播放次数</option>
+              <option value="duration">按曲目时长</option>
+            </select>
+          </div>
+
+          <div className="scroll-area">
+            {renderTrackList(applySort(playlistTracks), { inPlaylistId: selectedPlaylist.id })}
+          </div>
+
+          {renameTarget && (
+            <div className="modal-backdrop" onClick={() => setRenameTarget(null)}>
+              <form
+                className="modal-card"
+                onClick={(e) => e.stopPropagation()}
+                onSubmit={handleRenameSubmit}
+              >
+                <h3>重命名歌单</h3>
+                <input
+                  className="text-input"
+                  value={renameValue}
+                  onChange={(e) => setRenameValue(e.target.value)}
+                  placeholder="输入新的歌单名称..."
+                  autoFocus
+                />
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setRenameTarget(null)}
+                  >
+                    取消
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    保存
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {addModalTrack && (
+            <div className="modal-backdrop" onClick={() => setAddModalTrack(null)}>
+              <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                <h3>添加到歌单 · {addModalTrack.title}</h3>
+                {playlists.map((pl) => (
+                  <button
+                    key={pl.id}
+                    className="nav-item"
+                    onClick={async () => {
+                      await onAddTrackToPlaylist(pl.id, addModalTrack.id);
+                      setAddModalTrack(null);
+                    }}
+                  >
+                    <ListMusic size={16} />
+                    <span>{pl.name}</span>
+                    <span className="nav-badge">{pl.trackCount} 首</span>
+                  </button>
+                ))}
+                <div className="modal-actions">
+                  <button className="btn btn-secondary" onClick={() => setAddModalTrack(null)}>
+                    取消
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    }
+
+    return (
+      <>
+        <div className="page-header">
+          <div className="page-title-wrap">
+            <h1>我的歌单</h1>
+            <div className="page-subtitle">
+              纯本地 SQLite 存储 · 支持 JSON / M3U 导入导出实现 Android 与 Mac 零依赖同步
+            </div>
+          </div>
+          <div className="header-actions">
+            <button className="btn btn-primary" onClick={onOpenImportWizard}>
+              <Sparkles size={15} /> 外部歌单跨源导入
+            </button>
+            <button className="btn btn-secondary" onClick={onImportPlaylist}>
+              <Upload size={15} /> 导入本地文件 (JSON/M3U)
+            </button>
+            <button className="btn btn-secondary" onClick={() => setShowCreateModal(true)}>
+              <Plus size={15} /> 新建歌单
+            </button>
+          </div>
+        </div>
+
+        <div className="scroll-area">
+          {playlists.length === 0 ? (
+            <div className="empty-state">
+              <ListMusic size={44} color="#556074" />
+              <h3>还没有自建歌单</h3>
+              <p>创建你的专属歌单（例如「开车热歌」「夜跑随机」），或导入本地 M3U / JSON 歌单。</p>
+              <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
+                <Plus size={16} /> 创建第一个歌单
+              </button>
+            </div>
+          ) : (
+            <div className="playlist-grid">
+              {playlists.map((pl) => (
+                <div
+                  key={pl.id}
+                  className="playlist-card"
+                  onClick={() => onSelectPlaylist(pl)}
+                >
+                  <div className="playlist-card-icon">
+                    <ListMusic size={22} />
+                  </div>
+                  <div className="playlist-card-title">{pl.name}</div>
+                  <div className="playlist-card-meta">
+                    {pl.trackCount} 首曲目{pl.description ? ` · ${pl.description}` : ""}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {showCreateModal && (
+          <div className="modal-backdrop" onClick={() => setShowCreateModal(false)}>
+            <form
+              className="modal-card"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleCreateSubmit}
+            >
+              <h3>新建歌单</h3>
+              <input
+                className="text-input"
+                placeholder="例如：开车热歌、通勤随机..."
+                value={newPlaylistName}
+                onChange={(e) => setNewPlaylistName(e.target.value)}
+                autoFocus
+              />
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowCreateModal(false)}
+                >
+                  取消
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  创建
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // Recent & Most-Played History View
+  if (tab === "recent") {
+    const activeHistory = recentMode === "recent" ? recentTracks : mostPlayedTracks;
+    return (
+      <>
+        <div className="page-header">
+          <div className="page-title-wrap">
+            <h1>{recentMode === "recent" ? "最近播放" : "常听热歌 TOP"}</h1>
+            <div className="page-subtitle">
+              {recentMode === "recent"
+                ? `自动记录最近播放的 ${recentTracks.length} 首曲目（含在线与本地），点击即刻续听`
+                : `按历史播放次数自动生成的专属热歌榜（共 ${mostPlayedTracks.length} 首）`}
+            </div>
+          </div>
+          <div className="header-actions">
+            {activeHistory.length > 0 && (
+              <>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => onPlayTrackList(activeHistory, 0, false)}
+                >
+                  <Play size={15} fill="currentColor" /> 播放全部
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    onPlayTrackList(
+                      activeHistory,
+                      Math.floor(Math.random() * activeHistory.length),
+                      true
+                    )
+                  }
+                >
+                  <Shuffle size={15} /> 随机播放
+                </button>
+              </>
+            )}
+            {recentMode === "recent" && recentTracks.length > 0 && (
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  if (window.confirm("确定清空最近播放记录吗？（不会删除收藏和歌单）")) {
+                    void onClearRecentHistory();
+                  }
+                }}
+              >
+                <Trash2 size={14} /> 清空记录
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="toolbar" style={{ paddingTop: 4, paddingBottom: 6 }}>
+          <div className="discover-segment">
+            <button
+              className={`discover-segment-btn ${recentMode === "recent" ? "active" : ""}`}
+              onClick={() => setRecentMode("recent")}
+            >
+              <Clock size={14} /> 最近播放 ({recentTracks.length})
+            </button>
+            <button
+              className={`discover-segment-btn ${recentMode === "top" ? "active" : ""}`}
+              onClick={() => setRecentMode("top")}
+            >
+              <Flame size={14} /> 常听热歌 ({mostPlayedTracks.length})
+            </button>
+          </div>
+        </div>
+
+        <div className="scroll-area">{renderTrackList(activeHistory)}</div>
+
+        {addModalTrack && (
+          <div className="modal-backdrop" onClick={() => setAddModalTrack(null)}>
+            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+              <h3>添加到歌单 · {addModalTrack.title}</h3>
+              {playlists.length === 0 ? (
+                <div style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                  暂无歌单，请先新建一个歌单。
+                </div>
+              ) : (
+                playlists.map((pl) => (
+                  <button
+                    key={pl.id}
+                    className="nav-item"
+                    onClick={async () => {
+                      await onAddTrackToPlaylist(pl.id, addModalTrack.id);
+                      setAddModalTrack(null);
+                    }}
+                  >
+                    <ListMusic size={16} />
+                    <span>{pl.name}</span>
+                    <span className="nav-badge">{pl.trackCount} 首</span>
+                  </button>
+                ))
+              )}
+              <div className="modal-actions">
+                <button className="btn btn-secondary" onClick={() => setAddModalTrack(null)}>
+                  关闭
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // Local Library & Favorites Views
+  const isFav = tab === "favorites";
+  const filteredTracks = isFav
+    ? tracks
+    : libraryFilter === "local"
+    ? tracks.filter((t) => Boolean(t.localPath) || t.sourceType === "local" || t.sourceType === "downloaded")
+    : libraryFilter === "online"
+    ? tracks.filter((t) => !t.localPath && t.sourceType === "online")
+    : tracks;
+  const displayedTracks = applySort(filteredTracks);
+  const undownloadedFavs = isFav
+    ? tracks.filter((t) => !t.localPath && !downloadedIds.has(t.id))
+    : [];
+
+  return (
+    <>
+      <div className="page-header">
+        <div className="page-title-wrap">
+          <h1>{isFav ? "我喜欢的音乐" : "本地曲库"}</h1>
+          <div className="page-subtitle">
+            {isFav
+              ? `共收藏 ${tracks.length} 首（含本地与在线收藏，可一键离线缓存）`
+              : `共 ${displayedTracks.length} 首曲目${isScanning ? " · 正在扫描音频标签..." : ""}`}
+          </div>
+        </div>
+        <div className="header-actions">
+          {displayedTracks.length > 0 && (
+            <>
+              <button
+                className="btn btn-primary"
+                onClick={() => onPlayTrackList(displayedTracks, 0, false)}
+              >
+                <Play size={15} fill="currentColor" /> 播放全部
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() =>
+                  onPlayTrackList(
+                    displayedTracks,
+                    Math.floor(Math.random() * displayedTracks.length),
+                    true
+                  )
+                }
+              >
+                <Shuffle size={15} /> 随机播放
+              </button>
+            </>
+          )}
+          {isFav && undownloadedFavs.length > 0 && (
+            <button
+              className="btn btn-secondary"
+              onClick={() => onDownloadBatch("我喜欢的音乐", undownloadedFavs)}
+            >
+              <Download size={15} /> 离线下载喜欢 ({undownloadedFavs.length})
+            </button>
+          )}
+          {!isFav && (
+            <>
+              <button
+                className="btn btn-secondary"
+                onClick={onScanFolder}
+                disabled={isScanning}
+              >
+                <FolderPlus size={15} /> 扫描文件夹
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={onImportFiles}
+                disabled={isScanning}
+              >
+                <FileAudio size={15} /> 导入音频
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="toolbar">
+        <div className="search-box">
+          <Search size={15} color="#666e82" />
+          <input
+            placeholder="搜索歌名、歌手、专辑..."
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+          />
+        </div>
+        {!isFav && (
+          <div className="library-filter-pills">
+            <button
+              className={`tag-chip ${libraryFilter === "all" ? "active" : ""}`}
+              onClick={() => setLibraryFilter("all")}
+            >
+              全部 ({tracks.length})
+            </button>
+            <button
+              className={`tag-chip ${libraryFilter === "local" ? "active" : ""}`}
+              onClick={() => setLibraryFilter("local")}
+            >
+              本地/已离线
+            </button>
+            <button
+              className={`tag-chip ${libraryFilter === "online" ? "active" : ""}`}
+              onClick={() => setLibraryFilter("online")}
+            >
+              在线收藏
+            </button>
+          </div>
+        )}
+        <select
+          className="select-input"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as SortBy)}
+          style={{ maxWidth: 144 }}
+        >
+          <option value="default">最近添加</option>
+          <option value="title">按歌名 A-Z</option>
+          <option value="plays">按播放次数</option>
+          <option value="duration">按曲目时长</option>
+        </select>
+      </div>
+
+      <div className="scroll-area">{renderTrackList(displayedTracks)}</div>
+
+      {addModalTrack && (
+        <div className="modal-backdrop" onClick={() => setAddModalTrack(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>添加到歌单 · {addModalTrack.title}</h3>
+            {playlists.length === 0 ? (
+              <div style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                暂无歌单，请先新建一个歌单。
+              </div>
+            ) : (
+              playlists.map((pl) => (
+                <button
+                  key={pl.id}
+                  className="nav-item"
+                  onClick={async () => {
+                    await onAddTrackToPlaylist(pl.id, addModalTrack.id);
+                    setAddModalTrack(null);
+                  }}
+                >
+                  <ListMusic size={16} />
+                  <span>{pl.name}</span>
+                  <span className="nav-badge">{pl.trackCount} 首</span>
+                </button>
+              ))
+            )}
+            <div className="modal-actions">
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setAddModalTrack(null);
+                  setShowCreateModal(true);
+                }}
+              >
+                <Plus size={14} /> 新建歌单
+              </button>
+              <button className="btn btn-secondary" onClick={() => setAddModalTrack(null)}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showCreateModal && (
+        <div className="modal-backdrop" onClick={() => setShowCreateModal(false)}>
+          <form
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCreateSubmit}
+          >
+            <h3>新建歌单</h3>
+            <input
+              className="text-input"
+              placeholder="输入歌单名称..."
+              value={newPlaylistName}
+              onChange={(e) => setNewPlaylistName(e.target.value)}
+              autoFocus
+            />
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowCreateModal(false)}
+              >
+                取消
+              </button>
+              <button type="submit" className="btn btn-primary">
+                创建
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+});

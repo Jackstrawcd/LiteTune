@@ -1,0 +1,118 @@
+import React, { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import {
+  Car,
+  Film,
+  HardDrive,
+  Info,
+  Music2,
+  Palette,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
+import pkg from "../../package.json";
+import { isAndroidNativeAudio } from "../services/nativeCarAudio";
+
+interface AboutModalProps {
+  onClose: () => void;
+}
+
+function detectPlatformLabel(): string {
+  if (isAndroidNativeAudio()) return "Android 手机 / 车机端";
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  if (/Macintosh|Mac OS X/i.test(ua)) return "macOS 桌面端";
+  if (/Windows/i.test(ua)) return "Windows 桌面端";
+  return "跨平台桌面端";
+}
+
+export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
+  const [version, setVersion] = useState<string>(pkg.version || "1.0.0");
+
+  useEffect(() => {
+    getVersion()
+      .then((v) => {
+        if (v) setVersion(v);
+      })
+      .catch(() => {});
+  }, []);
+
+  const platformLabel = detectPlatformLabel();
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-card about-modal-card"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="panel-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Info size={18} color="var(--accent)" />
+            <h3>关于 LiteTune</h3>
+          </div>
+          <button className="btn-icon" onClick={onClose} title="关闭">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="about-hero">
+          <div className="about-logo">L</div>
+          <div className="about-hero-text">
+            <div className="about-title-row">
+              <span className="about-app-name">LiteTune</span>
+              <span className="about-version-pill">v{version}</span>
+            </div>
+            <div className="about-tagline">
+              轻量化 · 零广告 · 在线 + 本地跨平台音乐播放器
+            </div>
+            <div className="about-platform-meta">
+              当前运行环境：{platformLabel} · Tauri v2 + Rust 内核
+            </div>
+          </div>
+        </div>
+
+        <div className="about-feature-grid">
+          <div className="about-feature-item">
+            <Music2 size={15} color="var(--accent)" />
+            <span>本地曲库扫描 + 多音源插件聚合</span>
+          </div>
+          <div className="about-feature-item">
+            <Film size={15} color="var(--accent)" />
+            <span>听歌 ↔ 高清 MV 无缝进度切换</span>
+          </div>
+          <div className="about-feature-item">
+            <Sparkles size={15} color="var(--accent)" />
+            <span>智能在线歌词匹配 + 偏移微调 + 桌面迷你词</span>
+          </div>
+          <div className="about-feature-item">
+            <SlidersHorizontal size={15} color="var(--accent)" />
+            <span>8 种专业 DSP 音效 + 0.75x~2x 倍速</span>
+          </div>
+          <div className="about-feature-item">
+            <Car size={15} color="var(--accent)" />
+            <span>AMOLED 驾驶模式 + 车机蓝牙切歌/歌词</span>
+          </div>
+          <div className="about-feature-item">
+            <Palette size={15} color="var(--accent)" />
+            <span>6 套个性皮肤 + 自定义壁纸毛玻璃</span>
+          </div>
+          <div className="about-feature-item">
+            <HardDrive size={15} color="var(--accent)" />
+            <span>离线下载缓存 + 长合集断点续播</span>
+          </div>
+          <div className="about-feature-item">
+            <ShieldCheck size={15} color="var(--accent)" />
+            <span>纯本地 SQLite 存储 · 零广告零追踪</span>
+          </div>
+        </div>
+
+        <div className="modal-actions">
+          <button className="btn btn-primary" onClick={onClose}>
+            知道了
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
