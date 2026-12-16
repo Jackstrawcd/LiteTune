@@ -72,7 +72,7 @@
 
 ## 本地开发与三端构建
 
-环境要求：Node.js 22+ / Rust stable / Tauri v2 CLI（Android 需 JDK 17 + Android SDK/NDK；Windows 交叉编译需 `cargo-xwin` + LLVM）。详细打包规则见 [agent.md](./agent.md)。
+环境要求：Node.js 22+ / Rust stable / Tauri v2 CLI（Android 需 JDK 17 + Android SDK/NDK；Windows 交叉编译需 `cargo-xwin` + LLVM）。详细打包规则见 [AGENTS.md](./AGENTS.md)。
 
 ```bash
 # 安装前端依赖
@@ -109,7 +109,7 @@ npm run build
 │   └── gen/android/          # Android Media3 CarMediaService & MainActivity (Kotlin)
 ├── scripts/                  # macOS / Windows / Android 一键发版脚本
 ├── dist-release/             # 统一带版本号的正式构建产物输出目录（不纳入 Git）
-└── agent.md                  # 版本号同步与三端发版规范
+└── AGENTS.md                 # 版本号同步与三端发版规范
 ```
 
 ---
