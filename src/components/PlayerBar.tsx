@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef } from "react";
 import {
   Car,
   Heart,
@@ -18,6 +18,11 @@ import {
 import { getSoundEffectPreset, type SoundEffectId } from "../services/audioEffects";
 import { isAndroidNativeAudio } from "../services/nativeCarAudio";
 import { formatDuration, getTrackCoverUrl } from "../services/tauriApi";
+import {
+  createSwipeStart,
+  detectSwipeEnd,
+  type SwipeTracker,
+} from "../services/touchGestures";
 import type { PlayMode, ServerInfo, Track } from "../types/music";
 import { CoverImage } from "./CoverImage";
 import { MarqueeText } from "./MarqueeText";
@@ -85,13 +90,48 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   const volPct = Math.round(Math.max(0, Math.min(1, volume)) * 100);
   const fxPreset = getSoundEffectPreset(soundEffect);
 
+  const swipeRef = useRef<SwipeTracker | null>(null);
+  const swipeConsumedRef = useRef(false);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    swipeRef.current = createSwipeStart(e);
+    swipeConsumedRef.current = false;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const dir = detectSwipeEnd(swipeRef.current, e, { minDx: 50, minDy: 34 });
+    swipeRef.current = null;
+    if (!dir) return;
+    swipeConsumedRef.current = true;
+    window.setTimeout(() => {
+      swipeConsumedRef.current = false;
+    }, 260);
+    if (dir === "up") {
+      onOpenFullPlayer();
+    } else if (dir === "left") {
+      onNext();
+    } else if (dir === "right") {
+      onPrev();
+    }
+  };
+
   return (
-    <footer className="player-bar">
+    <footer
+      className="player-bar"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
       <div className="player-mini-progress" aria-hidden="true">
         <div className="player-mini-progress-fill" style={{ width: `${seekPct}%` }} />
       </div>
 
-      <div className="player-track-info" onClick={onOpenFullPlayer}>
+      <div
+        className="player-track-info"
+        onClick={() => {
+          if (swipeConsumedRef.current) return;
+          onOpenFullPlayer();
+        }}
+      >
         <div className={`player-cover ${isPlaying ? "playing" : ""}`}>
           <CoverImage src={coverUrl} variant="track" iconSize={20} />
         </div>

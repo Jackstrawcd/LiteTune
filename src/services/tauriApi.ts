@@ -24,6 +24,12 @@ export const api = {
   readTextFile: (filePath: string) =>
     invoke<string>("read_text_file", { filePath }),
 
+  readFileBytesBase64: (filePath: string, maxBytes?: number) =>
+    invoke<string>("read_file_bytes_base64", {
+      filePath,
+      maxBytes: maxBytes ?? null,
+    }),
+
   scanLocalFolder: (folder: string) =>
     invoke<ScanResult>("scan_local_folder", { folder }),
 
@@ -173,6 +179,8 @@ export const api = {
   getDownloadStorageStats: () =>
     invoke<DownloadStorageStats>("get_download_storage_stats"),
 
+  clearImageCache: () => invoke<number>("clear_image_cache"),
+
   clearAllDownloads: () => invoke<number>("clear_all_downloads"),
 
   // Desktop Floating Mini-Lyrics Window
@@ -251,6 +259,53 @@ export async function pickPlaylistImportFile(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
+export async function pickTxtBookFile(): Promise<string | null> {
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title: "选择本地 TXT 电子书 / 文本原文",
+    filters: [
+      {
+        name: "TXT 文本书籍",
+        extensions: ["txt"],
+      },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+/**
+ * Reads a local .txt e-book with automatic UTF-8 / UTF-16 / GB18030 (GBK) Chinese encoding detection.
+ */
+export async function readLocalTxtBook(filePath: string): Promise<string> {
+  const b64 = await api.readFileBytesBase64(filePath, 20 * 1024 * 1024);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  // BOM detection first
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder("utf-8").decode(bytes.subarray(3));
+  }
+  // Strict UTF-8 first; fall back seamlessly to GB18030 (covers GBK / GB2312 Chinese novels)
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    try {
+      return new TextDecoder("gb18030").decode(bytes);
+    } catch {
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+  }
+}
+
 export async function pickPlaylistExportPath(
   defaultName: string,
   format: "json" | "m3u"
@@ -327,6 +382,12 @@ export function getCustomBgUrl(
   )}&v=${encodeURIComponent(version)}`;
 }
 
+let activeServerInfoCache: ServerInfo | null = null;
+
+export function setCachedServerInfo(info: ServerInfo | null): void {
+  activeServerInfoCache = info;
+}
+
 export function normalizeRemoteImageUrl(url?: string | null): string | null {
   if (!url) return null;
   const trimmed = url.trim();
@@ -342,6 +403,34 @@ export function normalizeRemoteImageUrl(url?: string | null): string | null {
   return trimmed;
 }
 
+/**
+ * Routes remote HTTP(S) cover images through the local Rust disk-cached image proxy (`/img-cache`)
+ * so covers load instantaneously from disk on revisit and respect automatic LRU size caps.
+ */
+export function getCachedImageUrl(
+  url?: string | null,
+  serverInfoOverride?: ServerInfo | null
+): string | null {
+  const normalized = normalizeRemoteImageUrl(url);
+  if (!normalized) return null;
+  const info = serverInfoOverride ?? activeServerInfoCache;
+  if (!info) return normalized;
+  if (
+    normalized.startsWith("http://127.0.0.1") ||
+    normalized.startsWith("http://localhost") ||
+    normalized.startsWith("data:") ||
+    normalized.startsWith("blob:")
+  ) {
+    return normalized;
+  }
+  if (normalized.startsWith("https://") || normalized.startsWith("http://")) {
+    return `${info.baseUrl}/img-cache?url=${encodeURIComponent(
+      normalized
+    )}&token=${encodeURIComponent(info.token)}`;
+  }
+  return normalized;
+}
+
 export function getTrackCoverUrl(
   track: Track,
   serverInfo: ServerInfo | null
@@ -351,7 +440,7 @@ export function getTrackCoverUrl(
       track.id
     )}?token=${encodeURIComponent(serverInfo.token)}`;
   }
-  return normalizeRemoteImageUrl(track.coverUrl);
+  return getCachedImageUrl(track.coverUrl, serverInfo);
 }
 
 export async function fetchTrackLyrics(

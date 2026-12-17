@@ -10,13 +10,23 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import pkg from "../../package.json";
 import { isAndroidNativeAudio } from "../services/nativeCarAudio";
 
 interface AboutModalProps {
+  imageCacheBytes?: number;
+  onClearImageCache?: () => Promise<void>;
   onClose: () => void;
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function detectPlatformLabel(): string {
@@ -27,8 +37,13 @@ function detectPlatformLabel(): string {
   return "跨平台桌面端";
 }
 
-export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
+export const AboutModal: React.FC<AboutModalProps> = ({
+  imageCacheBytes = 0,
+  onClearImageCache,
+  onClose,
+}) => {
   const [version, setVersion] = useState<string>(pkg.version || "1.0.0");
+  const [clearingCache, setClearingCache] = useState(false);
 
   useEffect(() => {
     getVersion()
@@ -107,7 +122,29 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
           </div>
         </div>
 
-        <div className="modal-actions">
+        <div className="modal-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+          {onClearImageCache ? (
+            <button
+              className="btn btn-secondary"
+              style={{ fontSize: 12.5 }}
+              disabled={clearingCache}
+              onClick={async () => {
+                setClearingCache(true);
+                try {
+                  await onClearImageCache();
+                } finally {
+                  setClearingCache(false);
+                }
+              }}
+            >
+              <Trash2 size={14} />{" "}
+              {clearingCache
+                ? "正在清理缓存..."
+                : `清理图片缓存 (${formatBytes(imageCacheBytes)})`}
+            </button>
+          ) : (
+            <span />
+          )}
           <button className="btn btn-primary" onClick={onClose}>
             知道了
           </button>

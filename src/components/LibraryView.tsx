@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -25,6 +25,12 @@ import {
   Upload,
 } from "lucide-react";
 import { formatDuration, getTrackCoverUrl } from "../services/tauriApi";
+import { useBackHandler } from "../services/backHandler";
+import {
+  createSwipeStart,
+  detectSwipeEnd,
+  type SwipeTracker,
+} from "../services/touchGestures";
 import { CoverImage } from "./CoverImage";
 import { ActionSheetModal } from "./TrackActionSheet";
 import type {
@@ -124,6 +130,52 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [libraryFilter, setLibraryFilter] = useState<"all" | "local" | "online">("all");
   const [recentMode, setRecentMode] = useState<"recent" | "top">("recent");
   const [sortBy, setSortBy] = useState<SortBy>("default");
+  const [playlistNavDir, setPlaylistNavDir] = useState<"none" | "push" | "pop">("none");
+  const swipeBackRef = useRef<SwipeTracker | null>(null);
+
+  // Android system Back gesture: close library modals -> exit playlist detail
+  useBackHandler(
+    Boolean(showCreateModal || renameTarget || addModalTrack),
+    () => {
+      if (showCreateModal) {
+        setShowCreateModal(false);
+        return true;
+      }
+      if (renameTarget) {
+        setRenameTarget(null);
+        return true;
+      }
+      if (addModalTrack) {
+        setAddModalTrack(null);
+        return true;
+      }
+      return false;
+    },
+    90
+  );
+
+  useBackHandler(
+    tab === "playlists" && selectedPlaylist !== null,
+    () => {
+      setPlaylistNavDir("pop");
+      onSelectPlaylist(null);
+      return true;
+    },
+    50
+  );
+
+  const handlePlaylistDetailTouchStart = (e: React.TouchEvent) => {
+    swipeBackRef.current = createSwipeStart(e);
+  };
+
+  const handlePlaylistDetailTouchEnd = (e: React.TouchEvent) => {
+    const dir = detectSwipeEnd(swipeBackRef.current, e, { minDx: 72 });
+    swipeBackRef.current = null;
+    if (dir === "right") {
+      setPlaylistNavDir("pop");
+      onSelectPlaylist(null);
+    }
+  };
 
   const applySort = (list: Track[]): Track[] => {
     if (sortBy === "default") return list;
@@ -400,13 +452,16 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   if (tab === "playlists") {
     if (selectedPlaylist) {
       return (
-        <>
+        <div key={`pl-detail-${selectedPlaylist.id}`} className="page-view-shell page-anim-push">
           <div className="page-header">
             <div className="page-title-wrap">
               <button
                 className="btn btn-secondary"
                 style={{ marginBottom: 8, padding: "5px 10px" }}
-                onClick={() => onSelectPlaylist(null)}
+                onClick={() => {
+                  setPlaylistNavDir("pop");
+                  onSelectPlaylist(null);
+                }}
               >
                 <ArrowLeft size={14} /> 返回全部歌单
               </button>
@@ -506,7 +561,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             </select>
           </div>
 
-          <div className="scroll-area">
+          <div
+            className="scroll-area"
+            onTouchStart={handlePlaylistDetailTouchStart}
+            onTouchEnd={handlePlaylistDetailTouchEnd}
+          >
             {renderTrackList(applySort(playlistTracks), { inPlaylistId: selectedPlaylist.id })}
           </div>
 
@@ -629,12 +688,15 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               </div>
             </div>
           )}
-        </>
+        </div>
       );
     }
 
     return (
-      <>
+      <div
+        key="pl-overview"
+        className={`page-view-shell ${playlistNavDir === "pop" ? "page-anim-pop" : ""}`}
+      >
         <div className="page-header">
           <div className="page-title-wrap">
             <h1>我的歌单</h1>
@@ -679,7 +741,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 <div
                   key={pl.id}
                   className="playlist-card"
-                  onClick={() => onSelectPlaylist(pl)}
+                  onClick={() => {
+                    setPlaylistNavDir("push");
+                    onSelectPlaylist(pl);
+                  }}
                 >
                   <div className="playlist-card-icon">
                     <ListMusic size={22} />
@@ -742,7 +807,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             ]}
           />
         )}
-      </>
+      </div>
     );
   }
 

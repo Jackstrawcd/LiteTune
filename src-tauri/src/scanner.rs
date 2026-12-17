@@ -47,28 +47,58 @@ fn parse_filename_fallback(path: &Path) -> (String, String) {
     (stem.to_string(), "未知歌手".to_string())
 }
 
+fn cover_ext_and_mime(mime: Option<&MimeType>) -> (&'static str, &'static str) {
+    match mime {
+        Some(MimeType::Png) => ("png", "image/png"),
+        Some(MimeType::Gif) => ("gif", "image/gif"),
+        Some(MimeType::Bmp) => ("bmp", "image/bmp"),
+        Some(MimeType::Tiff) => ("tiff", "image/tiff"),
+        _ => ("jpg", "image/jpeg"),
+    }
+}
+
+fn hash_bytes_hex16(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    let digest = hasher.finalize();
+    digest.iter().take(8).map(|b| format!("{:02x}", b)).collect()
+}
+
+pub fn extract_cover_bytes_from_file(path: &Path) -> Option<(Vec<u8>, &'static str, &'static str)> {
+    let probe = Probe::open(path).ok()?;
+    let tagged = probe.read().ok()?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+    let pic = tag.pictures().first()?;
+    let data = pic.data();
+    if data.is_empty() || data.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let (ext, mime) = cover_ext_and_mime(pic.mime_type());
+    Some((data.to_vec(), ext, mime))
+}
+
 fn extract_cover_if_present(
     tagged_file: &lofty::file::TaggedFile,
-    track_id: &str,
+    _track_id: &str,
     cover_dir: &Path,
 ) -> Option<String> {
     let tag = tagged_file
         .primary_tag()
         .or_else(|| tagged_file.first_tag())?;
     let pic = tag.pictures().first()?;
-    let ext = match pic.mime_type() {
-        Some(MimeType::Png) => "png",
-        Some(MimeType::Gif) => "gif",
-        Some(MimeType::Bmp) => "bmp",
-        Some(MimeType::Tiff) => "tiff",
-        _ => "jpg",
-    };
+    let data = pic.data();
+    if data.is_empty() || data.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let (ext, _) = cover_ext_and_mime(pic.mime_type());
     if fs::create_dir_all(cover_dir).is_err() {
         return None;
     }
-    let out_path = cover_dir.join(format!("{track_id}.{ext}"));
+    // Content-hash deduplication: tracks sharing identical album artwork reuse a single cached file!
+    let hash = hash_bytes_hex16(data);
+    let out_path = cover_dir.join(format!("cov_{hash}.{ext}"));
     if !out_path.exists() {
-        if fs::write(&out_path, pic.data()).is_err() {
+        if fs::write(&out_path, data).is_err() {
             return None;
         }
     }

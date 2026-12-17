@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Disc3, Music2 } from "lucide-react";
-import { normalizeRemoteImageUrl } from "../services/tauriApi";
+import { getCachedImageUrl, normalizeRemoteImageUrl } from "../services/tauriApi";
 
 interface CoverImageProps {
   src?: string | null;
@@ -13,14 +13,19 @@ interface CoverImageProps {
 
 export const CoverImage: React.FC<CoverImageProps> = React.memo(
   ({ src, variant = "track", iconSize, className = "", style }) => {
-    const normalized = normalizeRemoteImageUrl(src);
-    const [failed, setFailed] = useState(false);
+    const directUrl = normalizeRemoteImageUrl(src);
+    const cachedUrl = getCachedImageUrl(src);
+    // stage: 0 = cached proxy URL, 1 = direct remote fallback, 2 = placeholder
+    const [stage, setStage] = useState<0 | 1 | 2>(0);
 
     useEffect(() => {
-      setFailed(false);
-    }, [normalized]);
+      setStage(0);
+    }, [cachedUrl, directUrl]);
 
-    if (!normalized || failed) {
+    const effectiveSrc =
+      stage === 0 ? cachedUrl : stage === 1 && directUrl !== cachedUrl ? directUrl : null;
+
+    if (!effectiveSrc || stage === 2) {
       const sz = iconSize ?? (variant === "disc" ? 56 : variant === "card" ? 28 : 16);
       return (
         <div
@@ -35,14 +40,20 @@ export const CoverImage: React.FC<CoverImageProps> = React.memo(
 
     return (
       <img
-        src={normalized}
+        src={effectiveSrc}
         alt=""
         referrerPolicy="no-referrer"
         loading="lazy"
         decoding="async"
         className={className}
         style={style}
-        onError={() => setFailed(true)}
+        onError={() => {
+          if (stage === 0 && directUrl && directUrl !== cachedUrl) {
+            setStage(1);
+          } else {
+            setStage(2);
+          }
+        }}
       />
     );
   }

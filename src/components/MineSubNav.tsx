@@ -1,11 +1,11 @@
 import React from "react";
-import { Clock, Download, Heart, Info, ListMusic, Music2, Palette, ShieldCheck } from "lucide-react";
+import { Clock, Download, Heart, Info, ListMusic, Music2, Palette, Plug, ShieldCheck } from "lucide-react";
 import { isAndroidNativeAudio } from "../services/nativeCarAudio";
 import type { NavTab } from "../types/music";
 
 export type MineSubTab = Extract<
   NavTab,
-  "favorites" | "recent" | "library" | "playlists" | "downloads"
+  "favorites" | "recent" | "library" | "playlists" | "downloads" | "plugins"
 >;
 
 interface MineSubNavProps {
@@ -15,6 +15,7 @@ interface MineSubNavProps {
   playlistsCount: number;
   downloadsCount: number;
   activeDownloadCount: number;
+  pluginsCount: number;
   currentThemeName: string;
   batteryKeepAliveOk?: boolean;
   onSelectSubTab: (tab: MineSubTab) => void;
@@ -31,6 +32,7 @@ export const MineSubNav: React.FC<MineSubNavProps> = React.memo(
     playlistsCount,
     downloadsCount,
     activeDownloadCount,
+    pluginsCount,
     currentThemeName,
     batteryKeepAliveOk = false,
     onSelectSubTab,
@@ -77,6 +79,12 @@ export const MineSubNav: React.FC<MineSubNavProps> = React.memo(
             : downloadsCount > 0
             ? downloadsCount
             : undefined,
+      },
+      {
+        id: "plugins",
+        label: "音源插件",
+        icon: <Plug size={15} />,
+        badge: pluginsCount > 0 ? pluginsCount : undefined,
       },
     ];
 

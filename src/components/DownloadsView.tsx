@@ -32,6 +32,7 @@ interface DownloadsViewProps {
   serverInfo: ServerInfo | null;
   onChangeDownloadDir: () => Promise<void>;
   onToggleWifiOnlyDownload: (enabled: boolean) => void;
+  onClearImageCache: () => Promise<void>;
   onClearAllDownloads: () => Promise<void>;
   onPlayTrackList: (list: Track[], startIndex: number, shuffle?: boolean) => void;
   onToggleFavorite: (trackId: string) => void;
@@ -56,6 +57,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
   serverInfo,
   onChangeDownloadDir,
   onToggleWifiOnlyDownload,
+  onClearImageCache,
   onClearAllDownloads,
   onPlayTrackList,
   onToggleFavorite,
@@ -120,7 +122,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
               {formatBytes(storageStats?.totalBytes || 0)}
             </strong>
             {storageStats && storageStats.coverCacheBytes > 0 && (
-              <span>（封面缓存 {formatBytes(storageStats.coverCacheBytes)}）</span>
+              <span>（图片缓存 {formatBytes(storageStats.coverCacheBytes)}）</span>
             )}
           </span>
           <span className="mobile-hide">
@@ -128,7 +130,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
           </span>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <label className="wifi-toggle-pill" title="开启后在手机移动网络下会阻止在线下载以节省流量">
             <input
               type="checkbox"
@@ -138,6 +140,15 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
             <Wifi size={13} />
             <span>仅 Wi-Fi 下载</span>
           </label>
+
+          <button
+            className="btn btn-secondary"
+            style={{ padding: "5px 10px", fontSize: 12 }}
+            onClick={() => void onClearImageCache()}
+            title="清理本地缓存的歌单/歌曲封面图片（上限自动控制在 35MB）"
+          >
+            <Trash2 size={13} /> 清理图片缓存
+          </button>
 
           {downloadedTracks.length > 0 && (
             <button
@@ -149,7 +160,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = React.memo(({
                 }
               }}
             >
-              <Trash2 size={13} /> 一键清空缓存
+              <Trash2 size={13} /> 清空离线音频
             </button>
           )}
         </div>

@@ -9,6 +9,7 @@ export type NavTab =
   | "playlists"
   | "downloads"
   | "discover"
+  | "audiobooks"
   | "plugins";
 
 export type SleepTimerMode = "off" | "15" | "30" | "45" | "60" | "after-track";
@@ -208,4 +209,56 @@ export interface MatchResultItem {
   matchedTrack: Track | null;
   candidates: Track[];
   matchSource: "local" | "online" | "none";
+}
+
+export type AudiobookSourceId =
+  | "audiobook_bilibili"
+  | "audiobook_ximalaya"
+  | "audiobook_rss";
+
+export interface AudiobookItem {
+  id: string;
+  sourceId: AudiobookSourceId;
+  title: string;
+  author: string;
+  coverUrl?: string;
+  description?: string;
+  chapterCount?: number;
+  duration?: number;
+  /** Source-specific identifier (bvid / albumId / rssUrl) */
+  externalId: string;
+}
+
+export interface AudiobookShelfEntry {
+  id: string;
+  sourceId: AudiobookSourceId;
+  externalId: string;
+  title: string;
+  author: string;
+  coverUrl?: string;
+  description?: string;
+  chapterCount?: number;
+  lastChapterIndex: number;
+  lastChapterTitle: string;
+  lastPositionSec: number;
+  skipIntroSec: number;
+  txtPath?: string;
+  txtChapterIdx?: number;
+  updatedAt: number;
+}
+
+export interface AudiobookRssFeed {
+  id: string;
+  title: string;
+  url: string;
+  author: string;
+  coverUrl?: string;
+  description?: string;
+  addedAt: number;
+}
+
+export interface ParsedTxtChapter {
+  index: number;
+  title: string;
+  content: string;
 }

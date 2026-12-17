@@ -33,6 +33,7 @@ export interface AndroidCarBridge {
   isWifiConnected?: () => boolean;
   setKeepScreenOn?: (enabled: boolean) => void;
   setSystemTheme?: (bgHex: string, isLight: boolean) => void;
+  moveToBackground?: () => void;
 }
 
 export interface NativeAudioCallbacks {

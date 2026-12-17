@@ -21,7 +21,10 @@ use tauri::{
     WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::audio_proxy::start_audio_proxy;
+use crate::audio_proxy::{
+    prune_dir_lru_sync, start_audio_proxy, COVER_CACHE_MAX_BYTES, COVER_CACHE_MAX_FILES,
+    IMAGE_CACHE_MAX_BYTES, IMAGE_CACHE_MAX_FILES,
+};
 use crate::db::{now_ms, Database};
 use crate::downloader::download_track_to_disk;
 use crate::http_bridge::{execute_http_request, HttpRequestPayload, HttpResponsePayload};
@@ -38,6 +41,7 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub app_data_dir: PathBuf,
     pub cover_dir: PathBuf,
+    pub image_cache_dir: PathBuf,
     pub default_download_dir: PathBuf,
     pub server_info: ServerInfo,
     pub http_client: reqwest::Client,
@@ -60,6 +64,28 @@ async fn http_request(
 async fn read_text_file(file_path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         fs::read_to_string(&file_path).map_err(|e| format!("读取文件失败: {e}"))
+    })
+    .await
+    .map_err(|e| format!("后台任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn read_file_bytes_base64(
+    file_path: String,
+    max_bytes: Option<usize>,
+) -> Result<String, String> {
+    let limit = max_bytes.unwrap_or(20 * 1024 * 1024).min(24 * 1024 * 1024);
+    tauri::async_runtime::spawn_blocking(move || {
+        let meta = fs::metadata(&file_path).map_err(|e| format!("无法访问文件: {e}"))?;
+        if meta.len() as usize > limit {
+            return Err(format!(
+                "文件超过限制（当前 {:.1} MB，上限 {:.0} MB）",
+                meta.len() as f64 / (1024.0 * 1024.0),
+                limit as f64 / (1024.0 * 1024.0)
+            ));
+        }
+        let bytes = fs::read(&file_path).map_err(|e| format!("读取文件失败: {e}"))?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
     })
     .await
     .map_err(|e| format!("后台任务失败: {e}"))?
@@ -758,6 +784,7 @@ async fn get_download_storage_stats(
 ) -> Result<DownloadStorageStats, String> {
     let db = Arc::clone(&state.db);
     let cover_dir = state.cover_dir.clone();
+    let image_cache_dir = state.image_cache_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let tracks = db.get_downloaded_tracks()?;
         let mut total_bytes: u64 = 0;
@@ -775,12 +802,41 @@ async fn get_download_storage_stats(
                 }
             }
         }
-        let cover_cache_bytes = dir_size_bytes(&cover_dir);
+        let cover_cache_bytes = dir_size_bytes(&cover_dir) + dir_size_bytes(&image_cache_dir);
         Ok(DownloadStorageStats {
             file_count,
             total_bytes,
             cover_cache_bytes,
         })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn clear_image_cache(state: State<'_, AppState>) -> Result<u64, String> {
+    let image_cache_dir = state.image_cache_dir.clone();
+    let cover_dir = state.cover_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut freed: u64 = 0;
+        for dir in [&image_cache_dir, &cover_dir] {
+            if dir.exists() {
+                if let Ok(entries) = fs::read_dir(dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if let Ok(meta) = entry.metadata() {
+                            if meta.is_file() {
+                                let len = meta.len();
+                                if fs::remove_file(&path).is_ok() {
+                                    freed += len;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(freed)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -972,6 +1028,7 @@ pub fn run() {
                 .app_cache_dir()
                 .unwrap_or_else(|_| app_data_dir.join("cache"));
             let cover_dir = cache_dir.join("covers");
+            let image_cache_dir = cache_dir.join("images");
             let default_download_dir = app
                 .path()
                 .audio_dir()
@@ -980,7 +1037,21 @@ pub fn run() {
             let db_path = app_data_dir.join("litetune.db");
 
             let db = Arc::new(Database::open(&db_path)?);
-            let proxy = start_audio_proxy(Arc::clone(&db))?;
+            let proxy = start_audio_proxy(
+                Arc::clone(&db),
+                cover_dir.clone(),
+                image_cache_dir.clone(),
+            )?;
+
+            // Background startup cache cap enforcement (auto-cleans legacy bloated cover dirs)
+            {
+                let cdir = cover_dir.clone();
+                let idir = image_cache_dir.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    prune_dir_lru_sync(&cdir, COVER_CACHE_MAX_FILES, COVER_CACHE_MAX_BYTES);
+                    prune_dir_lru_sync(&idir, IMAGE_CACHE_MAX_FILES, IMAGE_CACHE_MAX_BYTES);
+                });
+            }
             let http_client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::limited(5))
                 .build()
@@ -990,6 +1061,7 @@ pub fn run() {
                 db,
                 app_data_dir,
                 cover_dir,
+                image_cache_dir,
                 default_download_dir,
                 server_info: ServerInfo {
                     base_url: proxy.base_url,
@@ -1023,6 +1095,7 @@ pub fn run() {
             get_server_info,
             http_request,
             read_text_file,
+            read_file_bytes_base64,
             scan_local_folder,
             import_local_files,
             upsert_track,
@@ -1064,6 +1137,7 @@ pub fn run() {
             get_downloaded_tracks,
             remove_downloaded_file,
             get_download_storage_stats,
+            clear_image_cache,
             clear_all_downloads,
             toggle_floating_lyrics,
             is_floating_lyrics_open,

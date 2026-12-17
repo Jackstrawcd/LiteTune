@@ -10,6 +10,9 @@ use crate::models::{
     PluginSubscription, Track,
 };
 
+const MAX_RECENT_HISTORY: i64 = 100;
+const MAX_TOP_HISTORY: i64 = 100;
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -115,9 +118,46 @@ impl Database {
             [],
         );
 
+        Self::prune_history_conn(&conn);
+
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Enforces hard upper bounds on recent play history and prunes orphaned transient online tracks
+    /// so SQLite stays lightweight and fast over long-term usage.
+    fn prune_history_conn(conn: &Connection) {
+        let _ = conn.execute(
+            "UPDATE tracks
+             SET last_played_at = 0
+             WHERE last_played_at > 0
+               AND id NOT IN (
+                   SELECT id FROM tracks
+                   WHERE last_played_at > 0
+                   ORDER BY last_played_at DESC
+                   LIMIT ?1
+               )",
+            params![MAX_RECENT_HISTORY],
+        );
+
+        // Delete transient online tracks that are neither favorited, downloaded, in any playlist,
+        // in recent history, nor in the top-played list.
+        let _ = conn.execute(
+            "DELETE FROM tracks
+             WHERE source_type = 'online'
+               AND is_favorite = 0
+               AND local_path IS NULL
+               AND last_played_at = 0
+               AND id NOT IN (SELECT track_id FROM playlist_tracks)
+               AND id NOT IN (
+                   SELECT id FROM tracks
+                   WHERE play_count > 0
+                   ORDER BY play_count DESC, last_played_at DESC
+                   LIMIT ?1
+               )",
+            params![MAX_TOP_HISTORY],
+        );
     }
 
     fn row_to_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
@@ -389,6 +429,7 @@ impl Database {
             ],
         )
         .map_err(|e| format!("Failed to record play track: {e}"))?;
+        Self::prune_history_conn(&conn);
         Ok(())
     }
 
@@ -438,6 +479,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("UPDATE tracks SET last_played_at = 0", [])
             .map_err(|e| e.to_string())?;
+        Self::prune_history_conn(&conn);
         Ok(())
     }
 

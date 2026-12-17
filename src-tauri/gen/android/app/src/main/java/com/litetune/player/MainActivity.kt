@@ -16,6 +16,7 @@ import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -41,6 +42,24 @@ class MainActivity : TauriActivity() {
                 activeWebView?.evaluateJavascript(js, null)
             }
         }
+
+        // Intercept Android system Back gesture / key and delegate to SPA history stack
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val wv = activeWebView
+                if (wv != null) {
+                    wv.evaluateJavascript(
+                        "window.__litetuneHandleBack ? window.__litetuneHandleBack() : false;"
+                    ) { result ->
+                        if (result != "true") {
+                            moveTaskToBack(true)
+                        }
+                    }
+                } else {
+                    moveTaskToBack(true)
+                }
+            }
+        })
     }
 
     private fun applySystemBarInsets() {
@@ -308,6 +327,13 @@ class MainActivity : TauriActivity() {
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun moveToBackground() {
+            runOnUiThread {
+                moveTaskToBack(true)
             }
         }
 

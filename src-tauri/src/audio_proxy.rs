@@ -1,7 +1,7 @@
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
 use futures_util::StreamExt;
@@ -11,9 +11,15 @@ use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
 
 use crate::db::Database;
+use crate::scanner::extract_cover_bytes_from_file;
 
 /// Prefetch & cache size for rapid startup probe requests (covers even 8-hour Bilibili sidx + first moof/mdat).
 const HEAD_PREFETCH_BYTES: u64 = 512 * 1024;
+pub const IMAGE_CACHE_MAX_FILES: usize = 300;
+pub const IMAGE_CACHE_MAX_BYTES: u64 = 35 * 1024 * 1024;
+const IMAGE_CACHE_MAX_SINGLE_BYTES: usize = 4 * 1024 * 1024;
+pub const COVER_CACHE_MAX_FILES: usize = 400;
+pub const COVER_CACHE_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
 pub struct AudioProxyInfo {
     pub base_url: String,
@@ -847,9 +853,189 @@ async fn serve_hls_m3u8(
     let _ = stream.flush().await;
 }
 
+fn hash_bytes_hex(bytes: &[u8]) -> String {
+    // 64-bit FNV-1a deterministic hash (zero extra crate overhead)
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn hash_url_hex(url: &str) -> String {
+    hash_bytes_hex(url.as_bytes())
+}
+
+fn detect_image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return "image/jpeg";
+    }
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        return "image/png";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "image/webp";
+    }
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return "image/gif";
+    }
+    "image/jpeg"
+}
+
+pub fn prune_dir_lru_sync(dir: &Path, max_files: usize, max_bytes: u64) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+    for entry in entries.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                let len = meta.len();
+                let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                total_bytes += len;
+                files.push((entry.path(), len, mtime));
+            }
+        }
+    }
+    if files.len() <= max_files && total_bytes <= max_bytes {
+        return;
+    }
+    // Evict oldest files first until well within limits
+    files.sort_by_key(|f| f.2);
+    let target_files = (max_files * 8) / 10;
+    let target_bytes = (max_bytes * 8) / 10;
+    let mut current_files = files.len();
+    for (path, len, _) in files {
+        if current_files <= target_files && total_bytes <= target_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            current_files = current_files.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+}
+
+fn prune_image_cache_sync(dir: &Path) {
+    prune_dir_lru_sync(dir, IMAGE_CACHE_MAX_FILES, IMAGE_CACHE_MAX_BYTES);
+}
+
+async fn write_cached_image_response(
+    stream: &mut TcpStream,
+    method: &str,
+    content_type: &str,
+    body: &[u8],
+) {
+    let header = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: public, max-age=604800\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes()).await;
+    if method != "HEAD" {
+        let _ = stream.write_all(body).await;
+    }
+    let _ = stream.flush().await;
+}
+
+async fn serve_cached_image(
+    stream: &mut TcpStream,
+    http_client: &reqwest::Client,
+    image_cache_dir: &Path,
+    method: &str,
+    params: &HashMap<String, String>,
+) {
+    let raw_url = match params.get("url") {
+        Some(u) if u.starts_with("http://") || u.starts_with("https://") => u.clone(),
+        _ => {
+            write_simple_response(stream, "400 Bad Request", "text/plain", b"Invalid image url")
+                .await;
+            return;
+        }
+    };
+
+    let key = hash_url_hex(&raw_url);
+    let cache_path = image_cache_dir.join(format!("{key}.img"));
+
+    // Fast disk cache hit
+    if let Ok(bytes) = tokio::fs::read(&cache_path).await {
+        if !bytes.is_empty() {
+            let mime = detect_image_mime(&bytes);
+            write_cached_image_response(stream, method, mime, &bytes).await;
+            return;
+        }
+    }
+
+    // Cache miss -> fetch remote without Referer (bypasses Bilibili hotlink protection)
+    let resp = match http_client
+        .get(&raw_url)
+        .timeout(Duration::from_secs(12))
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+        )
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => {
+            write_simple_response(stream, "404 Not Found", "text/plain", b"Image fetch failed")
+                .await;
+            return;
+        }
+    };
+
+    let header_ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    let bytes = match resp.bytes().await {
+        Ok(b) if !b.is_empty() && b.len() <= IMAGE_CACHE_MAX_SINGLE_BYTES => b,
+        _ => {
+            write_simple_response(stream, "404 Not Found", "text/plain", b"Invalid image body")
+                .await;
+            return;
+        }
+    };
+
+    let mime = header_ct
+        .as_deref()
+        .filter(|ct| ct.starts_with("image/"))
+        .unwrap_or_else(|| detect_image_mime(&bytes));
+
+    // Persist asynchronously to disk cache with automatic LRU cap
+    let dir_clone = image_cache_dir.to_path_buf();
+    let path_clone = cache_path.clone();
+    let bytes_clone = bytes.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let _ = std::fs::create_dir_all(&dir_clone);
+        let tmp_path = dir_clone.join(format!("{}.tmp", Uuid::new_v4().simple()));
+        if std::fs::write(&tmp_path, &bytes_clone).is_ok() {
+            let _ = std::fs::rename(&tmp_path, &path_clone);
+            prune_image_cache_sync(&dir_clone);
+        } else {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    });
+
+    write_cached_image_response(stream, method, mime, &bytes).await;
+}
+
 async fn handle_connection(
     socket: TcpStream,
     db: Arc<Database>,
+    cover_dir: Arc<PathBuf>,
+    image_cache_dir: Arc<PathBuf>,
+    no_cover_cache: Arc<Mutex<HashSet<String>>>,
     token: Arc<String>,
     http_client: reqwest::Client,
     head_cache: HeadCache,
@@ -925,18 +1111,61 @@ async fn handle_connection(
         }
         write_simple_response(&mut stream, "404 Not Found", "text/plain", b"Track not found").await;
     } else if let Some(track_id) = path.strip_prefix("/cover/") {
-        let decoded_id = urlencoding::decode(track_id).unwrap_or_default();
+        let decoded_id = urlencoding::decode(track_id).unwrap_or_default().into_owned();
         if let Ok(Some(track)) = db.get_track_by_id(&decoded_id) {
-            if let Some(cp) = track.cover_path {
-                serve_local_file(
-                    &mut stream,
-                    Path::new(&cp),
-                    &method,
-                    range_header,
-                    Some("public, max-age=86400"),
-                )
-                .await;
-                return;
+            if let Some(ref cp) = track.cover_path {
+                let p = Path::new(cp);
+                if p.exists() {
+                    serve_local_file(
+                        &mut stream,
+                        p,
+                        &method,
+                        range_header,
+                        Some("public, max-age=86400"),
+                    )
+                    .await;
+                    return;
+                }
+            }
+            // Lazy on-demand cover extraction if cover cache was cleared
+            if let Some(lp) = track.local_path {
+                let already_empty = no_cover_cache
+                    .lock()
+                    .ok()
+                    .map(|set| set.contains(&decoded_id))
+                    .unwrap_or(false);
+                if !already_empty {
+                    let lp_buf = PathBuf::from(lp);
+                    let cover_dir_clone = (*cover_dir).clone();
+                    let extracted = tokio::task::spawn_blocking(move || {
+                        let (bytes, ext, mime) = extract_cover_bytes_from_file(&lp_buf)?;
+                        let key = hash_bytes_hex(&bytes);
+                        let cache_path = cover_dir_clone.join(format!("cov_lazy_{key}.{ext}"));
+                        if std::fs::create_dir_all(&cover_dir_clone).is_ok() && !cache_path.exists() {
+                            if std::fs::write(&cache_path, &bytes).is_ok() {
+                                prune_dir_lru_sync(
+                                    &cover_dir_clone,
+                                    COVER_CACHE_MAX_FILES,
+                                    COVER_CACHE_MAX_BYTES,
+                                );
+                            }
+                        }
+                        Some((bytes, mime))
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+
+                    if let Some((bytes, mime)) = extracted {
+                        write_cached_image_response(&mut stream, &method, mime, &bytes).await;
+                        return;
+                    } else if let Ok(mut set) = no_cover_cache.lock() {
+                        if set.len() > 2000 {
+                            set.clear();
+                        }
+                        set.insert(decoded_id);
+                    }
+                }
             }
         }
         write_simple_response(&mut stream, "404 Not Found", "text/plain", b"Cover not found").await;
@@ -973,6 +1202,8 @@ async fn handle_connection(
             }
         }
         write_simple_response(&mut stream, "404 Not Found", "text/plain", b"No custom bg").await;
+    } else if path == "/img-cache" {
+        serve_cached_image(&mut stream, &http_client, &image_cache_dir, &method, &params).await;
     } else if path == "/stream/remote" {
         serve_remote_proxy(&mut stream, &http_client, &head_cache, &method, &params, range_header)
             .await;
@@ -1004,7 +1235,11 @@ async fn handle_connection(
     }
 }
 
-pub fn start_audio_proxy(db: Arc<Database>) -> Result<AudioProxyInfo, String> {
+pub fn start_audio_proxy(
+    db: Arc<Database>,
+    cover_dir: PathBuf,
+    image_cache_dir: PathBuf,
+) -> Result<AudioProxyInfo, String> {
     let std_listener = std::net::TcpListener::bind("127.0.0.1:0")
         .map_err(|e| format!("Failed to bind local audio proxy: {e}"))?;
     std_listener
@@ -1016,6 +1251,9 @@ pub fn start_audio_proxy(db: Arc<Database>) -> Result<AudioProxyInfo, String> {
         .port();
     let token = Uuid::new_v4().simple().to_string();
     let token_arc = Arc::new(token.clone());
+    let cover_dir_arc = Arc::new(cover_dir);
+    let img_dir_arc = Arc::new(image_cache_dir);
+    let no_cover_cache: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let head_cache: HeadCache = Arc::new(Mutex::new(HashMap::new()));
     let hls_store: HlsStore = Arc::new(Mutex::new(HashMap::new()));
 
@@ -1033,6 +1271,9 @@ pub fn start_audio_proxy(db: Arc<Database>) -> Result<AudioProxyInfo, String> {
             match listener.accept().await {
                 Ok((socket, _)) => {
                     let db_clone = Arc::clone(&db);
+                    let cover_dir_clone = Arc::clone(&cover_dir_arc);
+                    let img_dir_clone = Arc::clone(&img_dir_arc);
+                    let no_cover_clone = Arc::clone(&no_cover_cache);
                     let token_clone = Arc::clone(&token_arc);
                     let client_clone = http_client.clone();
                     let cache_clone = Arc::clone(&head_cache);
@@ -1041,6 +1282,9 @@ pub fn start_audio_proxy(db: Arc<Database>) -> Result<AudioProxyInfo, String> {
                         handle_connection(
                             socket,
                             db_clone,
+                            cover_dir_clone,
+                            img_dir_clone,
+                            no_cover_clone,
                             token_clone,
                             client_clone,
                             cache_clone,

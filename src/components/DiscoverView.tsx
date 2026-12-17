@@ -33,6 +33,12 @@ import {
   type LoadedPlugin,
 } from "../services/pluginRuntime";
 import { formatDuration } from "../services/tauriApi";
+import { useBackHandler } from "../services/backHandler";
+import {
+  createSwipeStart,
+  detectSwipeEnd,
+  type SwipeTracker,
+} from "../services/touchGestures";
 import { CoverImage } from "./CoverImage";
 import { ActionSheetModal } from "./TrackActionSheet";
 import type {
@@ -142,6 +148,31 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
   const [loadingMoreDetail, setLoadingMoreDetail] = useState(false);
 
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const swipeBackRef = useRef<SwipeTracker | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Mobile dedicated search page + page transition direction
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [navDir, setNavDir] = useState<"none" | "push" | "pop">("none");
+
+  const closeDetailAnimated = useCallback(() => {
+    setNavDir("pop");
+    setActiveDetail(null);
+  }, []);
+
+  const closeSearchAnimated = useCallback(() => {
+    setNavDir("pop");
+    setSearchResults(null);
+    setMobileSearchOpen(false);
+  }, []);
+
+  const openMobileSearch = useCallback(() => {
+    setNavDir("push");
+    setMobileSearchOpen(true);
+    window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 120);
+  }, []);
 
   // Add-to-playlist modal & mobile action drawers
   const [addModalTrack, setAddModalTrack] = useState<Track | null>(null);
@@ -153,6 +184,67 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
     track: Track;
   } | null>(null);
   const [showDetailMoreSheet, setShowDetailMoreSheet] = useState(false);
+
+  // Android system Back gesture: close dialogs -> collapse tags -> back from detail/search
+  useBackHandler(
+    Boolean(addModalTrack || showNewPlaylist),
+    () => {
+      if (showNewPlaylist) {
+        setShowNewPlaylist(false);
+        return true;
+      }
+      if (addModalTrack) {
+        setAddModalTrack(null);
+        return true;
+      }
+      return false;
+    },
+    90
+  );
+
+  useBackHandler(
+    tagsExpanded,
+    () => {
+      setTagsExpanded(false);
+      return true;
+    },
+    55
+  );
+
+  useBackHandler(
+    activeDetail !== null || searchResults !== null || mobileSearchOpen,
+    () => {
+      if (activeDetail !== null) {
+        closeDetailAnimated();
+        return true;
+      }
+      if (searchResults !== null || mobileSearchOpen) {
+        closeSearchAnimated();
+        return true;
+      }
+      return false;
+    },
+    50
+  );
+
+  const handleDetailTouchStart = (e: React.TouchEvent) => {
+    if (activeDetail === null && searchResults === null && !mobileSearchOpen) {
+      swipeBackRef.current = null;
+      return;
+    }
+    swipeBackRef.current = createSwipeStart(e);
+  };
+
+  const handleDetailTouchEnd = (e: React.TouchEvent) => {
+    const dir = detectSwipeEnd(swipeBackRef.current, e, { minDx: 72 });
+    swipeBackRef.current = null;
+    if (dir !== "right") return;
+    if (activeDetail !== null) {
+      closeDetailAnimated();
+    } else if (searchResults !== null || mobileSearchOpen) {
+      closeSearchAnimated();
+    }
+  };
 
   useEffect(() => {
     if (topListPlugins.length > 0 && !topListPlugins.some((p) => p.record.id === selectedSourceId)) {
@@ -645,16 +737,45 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
     </div>
   );
 
+  const isMobileSearchMode = mobileSearchOpen || searchResults !== null;
+
   return (
     <>
       <div className="page-header discover-page-header">
         <div className="page-title-wrap">
-          <h1>发现 · 榜单与歌单</h1>
-          <div className="page-subtitle mobile-hide">
-            已启用 {enabledPlugins.length} 个音源 · 全曲播放与离线下载，可随时在「音源插件」订阅更多 GitHub 源
-          </div>
+          {mobileSearchOpen ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button
+                type="button"
+                className="btn-icon mobile-search-back"
+                onClick={closeSearchAnimated}
+                title="返回发现"
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <h1>搜索音乐与合集</h1>
+            </div>
+          ) : (
+            <>
+              <h1>发现 · 榜单与歌单</h1>
+              <div className="page-subtitle mobile-hide">
+                已启用 {enabledPlugins.length} 个音源 · 全曲播放与离线下载，可随时在「音源插件」订阅更多 GitHub 源
+              </div>
+            </>
+          )}
         </div>
         <div className="header-actions">
+          {!mobileSearchOpen && (
+            <button
+              type="button"
+              className="btn btn-secondary mobile-icon-btn mobile-search-trigger"
+              onClick={openMobileSearch}
+              title="搜索歌曲、歌手或合集"
+            >
+              <Search size={15} />
+              <span>搜索</span>
+            </button>
+          )}
           <button
             className="btn btn-secondary mobile-icon-btn"
             onClick={onOpenPluginsTab}
@@ -667,11 +788,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
         </div>
       </div>
 
-      {/* Multi-Source Search Bar */}
-      <form className="toolbar discover-search-bar" onSubmit={handleSearch}>
+      {/* Multi-Source Search Bar (always visible on desktop; opens as dedicated search page on mobile) */}
+      <form
+        className={`toolbar discover-search-bar ${isMobileSearchMode ? "mobile-search-active page-anim-push" : "mobile-search-hidden"}`}
+        onSubmit={handleSearch}
+      >
         <div className="search-box discover-search-input">
           <Search size={15} color="#666e82" />
           <input
+            ref={searchInputRef}
             placeholder="搜索歌名、歌手、合集..."
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
@@ -716,7 +841,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
 
       {/* Recent Search History Chips */}
       {searchHistory.length > 0 && searchResults === null && !activeDetail && (
-        <div className="search-history-bar">
+        <div className={`search-history-bar ${mobileSearchOpen ? "mobile-search-active" : "mobile-search-hidden"}`}>
           <span className="search-history-label">
             <History size={12} /> 最近搜索
           </span>
@@ -755,10 +880,18 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
         className="scroll-area"
         ref={scrollAreaRef}
         onScroll={handleScrollAreaScroll}
+        onTouchStart={handleDetailTouchStart}
+        onTouchEnd={handleDetailTouchEnd}
       >
-        {/* Search Results Mode */}
-        {searchResults !== null ? (
-          <div>
+        {/* Mobile Dedicated Search Landing (before typing a query) */}
+        {mobileSearchOpen && searchResults === null ? (
+          <div key="mobile-search-empty" className="empty-state page-anim-push" style={{ paddingTop: 44 }}>
+            <Search size={42} color="#556074" />
+            <h3>聚合搜索全网已启用音源</h3>
+            <p>输入歌名、歌手或合集关键词，或点击上方最近搜索记录快速直达。</p>
+          </div>
+        ) : searchResults !== null ? (
+          <div key="search-results" className="page-anim-push">
             <div
               style={{
                 display: "flex",
@@ -772,7 +905,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <button
                   className="btn btn-secondary"
-                  onClick={() => setSearchResults(null)}
+                  onClick={closeSearchAnimated}
                 >
                   <ArrowLeft size={14} /> 返回发现
                 </button>
@@ -827,7 +960,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
           </div>
         ) : activeDetail ? (
           /* Chart or Sheet Detail Mode */
-          <div>
+          <div key={`detail-${activeDetail.title}`} className="page-anim-push">
             <div
               style={{
                 display: "flex",
@@ -842,7 +975,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
                 <button
                   className="btn btn-secondary"
                   style={{ marginBottom: 8, padding: "5px 10px" }}
-                  onClick={() => setActiveDetail(null)}
+                  onClick={closeDetailAnimated}
                 >
                   <ArrowLeft size={14} /> 返回列表
                 </button>
@@ -912,7 +1045,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
           </div>
         ) : (
           /* Discovery Home: Top Lists + Recommend Sheets Tabs */
-          <div>
+          <div key="discover-home" className={navDir === "pop" ? "page-anim-pop" : undefined}>
             <div className="discover-nav-panel">
               <div className="discover-mode-row">
                 <div className="discover-segment" role="tablist">

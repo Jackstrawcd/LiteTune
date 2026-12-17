@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { getSoundEffectPreset, type SoundEffectId } from "../services/audioEffects";
+import { isAudiobookTrack } from "../services/audiobookService";
+import { useBackHandler } from "../services/backHandler";
 import { getAndroidBridge, type BluetoothLyricMode } from "../services/nativeCarAudio";
 import { formatDuration } from "../services/tauriApi";
 import type { LyricLine, PlayMode, Playlist, Track } from "../types/music";
@@ -31,6 +33,9 @@ interface DrivingModeProps {
   currentTime: number;
   duration: number;
   lyricOffset: number;
+  playbackRate: number;
+  queueIndex: number;
+  queueLength: number;
   sleepTimerLabel: string | null;
   lyrics: LyricLine[];
   playlists: Playlist[];
@@ -39,6 +44,7 @@ interface DrivingModeProps {
   onNext: () => void;
   onSeek: (sec: number) => void;
   onToggleFavorite: (trackId: string) => void;
+  onCyclePlaybackRate: () => void;
   onCyclePlayMode: () => void;
   onCycleBtLyricMode: () => void;
   onCycleSoundEffect: () => void;
@@ -58,6 +64,9 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
   currentTime,
   duration,
   lyricOffset,
+  playbackRate,
+  queueIndex,
+  queueLength,
   sleepTimerLabel,
   lyrics,
   playlists,
@@ -66,6 +75,7 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
   onNext,
   onSeek,
   onToggleFavorite,
+  onCyclePlaybackRate,
   onCyclePlayMode,
   onCycleBtLyricMode,
   onCycleSoundEffect,
@@ -76,6 +86,8 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
   onClose,
 }) => {
   const touchStartX = useRef<number | null>(null);
+
+  useBackHandler(true, onClose, 70);
 
   useEffect(() => {
     // 1. Native Android FLAG_KEEP_SCREEN_ON (100% reliable on Android WebView)
@@ -172,6 +184,8 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
       ? "蓝牙词:歌手"
       : "蓝牙词:关";
 
+  const isBook = isAudiobookTrack(track);
+
   return (
     <div
       className="driving-overlay"
@@ -181,17 +195,21 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
       <div className="driving-top">
         <div className="driving-badge">
           <Car size={16} />
-          <span>驾驶模式</span>
-          <span className="mobile-hide-label"> · 左右滑动切歌</span>
+          <span>{isBook ? "驾驶 · 听书" : "驾驶模式"}</span>
+          <span className="mobile-hide-label">
+            {isBook ? " · 左右滑动切集" : " · 左右滑动切歌"}
+          </span>
         </div>
         <div className="driving-top-actions">
-          <button
-            className={`driving-top-pill ${btLyricMode !== "off" ? "active" : ""}`}
-            onClick={onCycleBtLyricMode}
-          >
-            <Bluetooth size={15} />
-            <span>{btLyricLabel}</span>
-          </button>
+          {!isBook && (
+            <button
+              className={`driving-top-pill ${btLyricMode !== "off" ? "active" : ""}`}
+              onClick={onCycleBtLyricMode}
+            >
+              <Bluetooth size={15} />
+              <span>{btLyricLabel}</span>
+            </button>
+          )}
           <button className="driving-exit-btn" onClick={onClose}>
             <X size={16} />
             <span>退出</span>
@@ -203,9 +221,17 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
       <div className="driving-track-area">
         <h1 className="driving-title">{track ? track.title : "暂未播放音乐"}</h1>
         <div className="driving-artist">
-          {track ? `${track.artist}${track.album ? ` · ${track.album}` : ""}` : "点击下方快捷歌单开始播放"}
+          {track
+            ? isBook
+              ? `《${track.album || "有声听书"}》 · ${track.artist}`
+              : `${track.artist}${track.album ? ` · ${track.album}` : ""}`
+            : "点击下方快捷歌单开始播放"}
         </div>
-        <div className="driving-lyric">{currentLyric || (track ? "纯音乐 / 暂无本地歌词" : "")}</div>
+        <div className="driving-lyric">
+          {isBook
+            ? `第 ${Math.max(1, queueIndex + 1)} / ${Math.max(1, queueLength)} 集 · ${playbackRate}x 倍速听书中`
+            : currentLyric || (track ? "纯音乐 / 暂无本地歌词" : "")}
+        </div>
       </div>
 
       <div className="driving-progress-wrap">
@@ -272,7 +298,16 @@ export const DrivingMode: React.FC<DrivingModeProps> = ({
       </div>
 
       <div className="driving-bottom-actions">
-        {track && (
+        {isBook && (
+          <button
+            className={`driving-pill-btn ${playbackRate !== 1 ? "active" : ""}`}
+            onClick={onCyclePlaybackRate}
+          >
+            <span>倍速：{playbackRate}x</span>
+          </button>
+        )}
+
+        {track && !isBook && (
           <button
             className={`driving-pill-btn ${track.isFavorite ? "heart-active" : ""}`}
             onClick={() => onToggleFavorite(track.id)}

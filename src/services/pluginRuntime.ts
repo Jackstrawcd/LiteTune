@@ -1,5 +1,6 @@
 import CryptoJS from "crypto-js";
 import { isBlockedDefaultPlugin } from "../plugins/builtins";
+import { isAudiobookTrack, resolveAudiobookMediaSource } from "./audiobookService";
 import { api, buildRemoteProxyUrl, fetchTrackLyrics, getTrackStreamUrl, parseLrc } from "./tauriApi";
 import type {
   LyricLine,
@@ -980,6 +981,11 @@ export async function resolveRawMediaSource(
   plugins: LoadedPlugin[],
   quality = "standard"
 ): Promise<MediaSourceResult> {
+  // 0. Built-in audiobook sources (Bilibili Audiobooks / Ximalaya Free / Podcast RSS)
+  if (isAudiobookTrack(track)) {
+    return resolveAudiobookMediaSource(track);
+  }
+
   // 1. Try original plugin first (with 4.5s timeout + 5-min cooldown if upstream audio API is down)
   const primary = plugins.find(
     (p) => p.record.id === track.sourceId && p.record.enabled && p.instance.getMediaSource
@@ -1294,6 +1300,9 @@ export async function resolveTrackLyrics(
   serverInfo: ServerInfo | null,
   options?: { allowOnlineMatch?: boolean; customKeyword?: string }
 ): Promise<LyricLine[]> {
+  if (isAudiobookTrack(track)) {
+    return [];
+  }
   const allowOnline = options?.allowOnlineMatch ?? true;
   if (!options?.customKeyword) {
     const localLyrics = await fetchTrackLyrics(track, serverInfo);

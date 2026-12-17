@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   BookmarkPlus,
+  BookOpen,
   Car,
   CheckCircle2,
   Clock,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import pkg from "../package.json";
 import { AboutModal } from "./components/AboutModal";
+import { AudiobooksView } from "./components/AudiobooksView";
 import { AudioEffectModal } from "./components/AudioEffectModal";
 import { DiscoverView } from "./components/DiscoverView";
 import { DownloadsView } from "./components/DownloadsView";
@@ -66,6 +68,12 @@ import {
   registerNativeAudioListener,
   type BluetoothLyricMode,
 } from "./services/nativeCarAudio";
+import { useBackHandler } from "./services/backHandler";
+import {
+  createSwipeStart,
+  detectSwipeEnd,
+  type SwipeTracker,
+} from "./services/touchGestures";
 import {
   api,
   formatDuration,
@@ -77,8 +85,17 @@ import {
   pickPlaylistExportPath,
   pickPlaylistImportFile,
   pickPluginFile,
+  pickTxtBookFile,
+  setCachedServerInfo,
 } from "./services/tauriApi";
+import {
+  getAudiobookBookId,
+  isAudiobookTrack,
+} from "./services/audiobookService";
 import type {
+  AudiobookItem,
+  AudiobookRssFeed,
+  AudiobookShelfEntry,
   BackgroundTaskState,
   DownloadProgressEvent,
   DownloadStorageStats,
@@ -179,7 +196,16 @@ export default function App() {
   });
   const [soundEffect, setSoundEffect] = useState<SoundEffectId>("off");
   const [isCurrentHlsStream, setIsCurrentHlsStream] = useState(false);
+  const [audiobookShelf, setAudiobookShelf] = useState<AudiobookShelfEntry[]>([]);
+  const [audiobookRssFeeds, setAudiobookRssFeeds] = useState<AudiobookRssFeed[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+
+  const musicPlaybackRateRef = useRef<number>(1.0);
+  const bookPlaybackRateRef = useRef<number>(1.25);
+  const lastAudioModeWasBookRef = useRef<boolean | null>(null);
+  const lastShelfSaveAtRef = useRef<number>(0);
+  const audiobookShelfRef = useRef<AudiobookShelfEntry[]>([]);
+  audiobookShelfRef.current = audiobookShelf;
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingAudioTransferRef = useRef<{
@@ -521,6 +547,7 @@ export default function App() {
     (async () => {
       try {
         const info = await api.getServerInfo();
+        setCachedServerInfo(info);
         setServerInfo(info);
       } catch (e) {
         notify(`初始化本地音频代理失败: ${e}`);
@@ -578,20 +605,26 @@ export default function App() {
           savedVol,
           savedMode,
           savedRate,
+          savedBookRate,
           savedWifiOnly,
           savedHistoryJson,
           savedOffsetsJson,
           savedBookmarksJson,
           savedSessionJson,
+          savedShelfJson,
+          savedRssJson,
         ] = await Promise.all([
           api.getSetting("player_volume"),
           api.getSetting("player_mode"),
           api.getSetting("playback_rate"),
+          api.getSetting("audiobook_playback_rate"),
           api.getSetting("wifi_only_download"),
           api.getSetting("search_history"),
           api.getSetting("lyric_offsets"),
           api.getSetting("long_track_bookmarks"),
           api.getSetting("last_playback_session"),
+          api.getSetting("audiobook_shelf"),
+          api.getSetting("audiobook_rss_feeds"),
         ]);
         if (savedVol !== null) {
           const v = Number(savedVol);
@@ -606,8 +639,35 @@ export default function App() {
         if (savedRate !== null) {
           const r = Number(savedRate);
           if (Number.isFinite(r) && r >= 0.5 && r <= 2.5) {
+            musicPlaybackRateRef.current = r;
             setPlaybackRate(r);
             getAndroidBridge()?.setPlaybackSpeed?.(r);
+          }
+        }
+        if (savedBookRate !== null) {
+          const br = Number(savedBookRate);
+          if (Number.isFinite(br) && br >= 0.5 && br <= 2.5) {
+            bookPlaybackRateRef.current = br;
+          }
+        }
+        if (savedShelfJson) {
+          try {
+            const arr = JSON.parse(savedShelfJson);
+            if (Array.isArray(arr)) {
+              setAudiobookShelf((arr as AudiobookShelfEntry[]).slice(0, 50));
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (savedRssJson) {
+          try {
+            const arr = JSON.parse(savedRssJson);
+            if (Array.isArray(arr)) {
+              setAudiobookRssFeeds((arr as AudiobookRssFeed[]).slice(0, 30));
+            }
+          } catch {
+            // ignore
           }
         }
         if (savedWifiOnly === "1") {
@@ -627,7 +687,8 @@ export default function App() {
           try {
             const obj = JSON.parse(savedOffsetsJson);
             if (obj && typeof obj === "object") {
-              setLyricOffsets(obj as Record<string, number>);
+              const entries = Object.entries(obj as Record<string, number>).slice(-60);
+              setLyricOffsets(Object.fromEntries(entries));
             }
           } catch {
             // ignore
@@ -637,7 +698,8 @@ export default function App() {
           try {
             const obj = JSON.parse(savedBookmarksJson);
             if (obj && typeof obj === "object") {
-              longBookmarksRef.current = obj as Record<string, number>;
+              const entries = Object.entries(obj as Record<string, number>).slice(-30);
+              longBookmarksRef.current = Object.fromEntries(entries);
             }
           } catch {
             // ignore
@@ -1149,7 +1211,13 @@ export default function App() {
       playAtIndex(q, nextIdx);
       return;
     }
-    playAtIndex(q, queueIndex + 1);
+    const nextIdx = (queueIndex + 1) % q.length;
+    const nextTrack = q[nextIdx];
+    const nextBookId = getAudiobookBookId(nextTrack);
+    const skipSec = nextBookId
+      ? audiobookShelfRef.current.find((b) => b.id === nextBookId)?.skipIntroSec || 0
+      : 0;
+    playAtIndex(q, nextIdx, undefined, false, skipSec > 0 ? { startAtSec: skipSec } : undefined);
   }, [queueIndex, playMode, playAtIndex]);
 
   const handlePrev = useCallback(() => {
@@ -1250,8 +1318,15 @@ export default function App() {
   const handleCyclePlaybackRate = useCallback(() => {
     const idx = PLAYBACK_RATES.indexOf(playbackRate as (typeof PLAYBACK_RATES)[number]);
     const next = PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length];
+    const inBook = isAudiobookTrack(currentTrack);
     setPlaybackRate(next);
-    api.setSetting("playback_rate", String(next)).catch(() => {});
+    if (inBook) {
+      bookPlaybackRateRef.current = next;
+      api.setSetting("audiobook_playback_rate", String(next)).catch(() => {});
+    } else {
+      musicPlaybackRateRef.current = next;
+      api.setSetting("playback_rate", String(next)).catch(() => {});
+    }
     const bridge = getAndroidBridge();
     if (bridge?.setPlaybackSpeed) {
       bridge.setPlaybackSpeed(next);
@@ -1259,8 +1334,282 @@ export default function App() {
     if (audioRef.current) {
       audioRef.current.playbackRate = next;
     }
-    notify(`播放倍速已切换为 ${next}x`);
-  }, [playbackRate, notify]);
+    notify(`${inBook ? "听书" : "播放"}倍速已切换为 ${next}x`);
+  }, [playbackRate, currentTrack, notify]);
+
+  // Auto-switch between independent Music speed and Audiobook speed
+  useEffect(() => {
+    if (!currentTrack) return;
+    const isBook = isAudiobookTrack(currentTrack);
+    if (lastAudioModeWasBookRef.current === isBook) return;
+    lastAudioModeWasBookRef.current = isBook;
+    const targetRate = isBook ? bookPlaybackRateRef.current : musicPlaybackRateRef.current;
+    setPlaybackRate(targetRate);
+    const bridge = getAndroidBridge();
+    if (bridge?.setPlaybackSpeed) {
+      bridge.setPlaybackSpeed(targetRate);
+    }
+    if (audioRef.current) {
+      audioRef.current.playbackRate = targetRate;
+    }
+  }, [currentTrack?.id]);
+
+  // Keep Audiobook Bookshelf chapter progress updated automatically
+  const persistAudiobookShelf = useCallback((next: AudiobookShelfEntry[]) => {
+    const bounded = next.slice(0, 50);
+    setAudiobookShelf(bounded);
+    api.setSetting("audiobook_shelf", JSON.stringify(bounded)).catch(() => {});
+  }, []);
+
+  const currentBookId = getAudiobookBookId(currentTrack);
+  const currentBookShelfEntry = useMemo(
+    () => (currentBookId ? audiobookShelf.find((b) => b.id === currentBookId) || null : null),
+    [currentBookId, audiobookShelf]
+  );
+
+  useEffect(() => {
+    if (!currentTrack || !currentBookId || !currentBookShelfEntry) return;
+    const now = Date.now();
+    const chapterChanged = currentBookShelfEntry.lastChapterIndex !== queueIndex;
+    const shouldPersist =
+      chapterChanged || !isPlaying || now - lastShelfSaveAtRef.current >= 5000;
+    if (!shouldPersist) return;
+    lastShelfSaveAtRef.current = now;
+    const posSec = Math.floor(currentTime);
+    setAudiobookShelf((prev) => {
+      const idx = prev.findIndex((b) => b.id === currentBookId);
+      if (idx < 0) return prev;
+      const cur = prev[idx];
+      if (
+        cur.lastChapterIndex === queueIndex &&
+        Math.abs(cur.lastPositionSec - posSec) < 3 &&
+        !chapterChanged
+      ) {
+        return prev;
+      }
+      const updated: AudiobookShelfEntry = {
+        ...cur,
+        lastChapterIndex: Math.max(0, queueIndex),
+        lastChapterTitle: currentTrack.title,
+        lastPositionSec: posSec,
+        chapterCount: queue.length || cur.chapterCount,
+        updatedAt: now,
+      };
+      const next = [updated, ...prev.filter((_, i) => i !== idx)].slice(0, 50);
+      api.setSetting("audiobook_shelf", JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, [currentTrack?.id, currentBookId, currentBookShelfEntry?.id, queueIndex, queue.length, currentTime, isPlaying]);
+
+  const handlePlayBookChapters = useCallback(
+    (book: AudiobookItem, chapters: Track[], startIndex: number, resumeSec = 0) => {
+      if (chapters.length === 0) return;
+      const safeIdx = Math.max(0, Math.min(chapters.length - 1, startIndex));
+      const existing = audiobookShelfRef.current.find((b) => b.id === book.id);
+      const effectiveStartSec =
+        resumeSec > 2 ? resumeSec : existing?.skipIntroSec || 0;
+
+      // Keep shelf progress fresh if already on shelf
+      if (existing) {
+        const updated: AudiobookShelfEntry = {
+          ...existing,
+          title: book.title,
+          author: book.author,
+          coverUrl: book.coverUrl || existing.coverUrl,
+          description: book.description || existing.description,
+          chapterCount: chapters.length,
+          lastChapterIndex: safeIdx,
+          lastChapterTitle: chapters[safeIdx]?.title || existing.lastChapterTitle,
+          lastPositionSec: Math.floor(effectiveStartSec),
+          updatedAt: Date.now(),
+        };
+        persistAudiobookShelf([
+          updated,
+          ...audiobookShelfRef.current.filter((b) => b.id !== book.id),
+        ]);
+      }
+
+      // Audiobooks should play sequentially by default so chapters never jump randomly
+      if (playMode === "shuffle") {
+        setPlayMode("sequence");
+      }
+      playAtIndex(chapters, safeIdx, undefined, false, {
+        startAtSec: effectiveStartSec,
+        autoPlay: true,
+      });
+    },
+    [playMode, playAtIndex, persistAudiobookShelf]
+  );
+
+  const handleToggleBookShelf = useCallback(
+    (book: AudiobookItem) => {
+      const exists = audiobookShelfRef.current.some((b) => b.id === book.id);
+      if (exists) {
+        persistAudiobookShelf(audiobookShelfRef.current.filter((b) => b.id !== book.id));
+        notify(`已将《${book.title}》移出书架`);
+      } else {
+        const entry: AudiobookShelfEntry = {
+          id: book.id,
+          sourceId: book.sourceId,
+          externalId: book.externalId,
+          title: book.title,
+          author: book.author,
+          coverUrl: book.coverUrl,
+          description: book.description,
+          chapterCount: book.chapterCount,
+          lastChapterIndex: 0,
+          lastChapterTitle: "",
+          lastPositionSec: 0,
+          skipIntroSec: 0,
+          updatedAt: Date.now(),
+        };
+        persistAudiobookShelf([entry, ...audiobookShelfRef.current]);
+        notify(`已将《${book.title}》加入书架，将自动记忆续听断点`);
+      }
+    },
+    [persistAudiobookShelf, notify]
+  );
+
+  const handleRemoveBookFromShelf = useCallback(
+    (bookId: string) => {
+      persistAudiobookShelf(audiobookShelfRef.current.filter((b) => b.id !== bookId));
+      notify("已从书架移除");
+    },
+    [persistAudiobookShelf, notify]
+  );
+
+  const ensureCurrentBookOnShelf = useCallback((): AudiobookShelfEntry | null => {
+    if (!currentTrack || !currentBookId) return null;
+    const existing = audiobookShelfRef.current.find((b) => b.id === currentBookId);
+    if (existing) return existing;
+    const src = (currentTrack.sourceId || "audiobook_bilibili") as AudiobookShelfEntry["sourceId"];
+    const extId =
+      currentTrack.sourceTrackId?.startsWith("bili:")
+        ? currentTrack.sourceTrackId.split(":")[1] || ""
+        : currentTrack.sourceTrackId?.startsWith("xm:")
+        ? currentBookId.replace(/^ab_xm_/, "")
+        : currentTrack.sourceTrackId?.replace(/^rss:/, "") || "";
+    const created: AudiobookShelfEntry = {
+      id: currentBookId,
+      sourceId: src,
+      externalId: extId,
+      title: currentTrack.album || currentTrack.title,
+      author: currentTrack.artist || "主播",
+      coverUrl: currentTrack.coverUrl || undefined,
+      chapterCount: queueRef.current.length || 1,
+      lastChapterIndex: Math.max(0, queueIndex),
+      lastChapterTitle: currentTrack.title,
+      lastPositionSec: Math.floor(currentTime),
+      skipIntroSec: 0,
+      updatedAt: Date.now(),
+    };
+    persistAudiobookShelf([created, ...audiobookShelfRef.current]);
+    return created;
+  }, [currentTrack, currentBookId, queueIndex, currentTime, persistAudiobookShelf]);
+
+  const handleToggleCurrentBookShelf = useCallback(() => {
+    if (!currentTrack || !currentBookId) return;
+    const existing = audiobookShelfRef.current.find((b) => b.id === currentBookId);
+    if (existing) {
+      persistAudiobookShelf(audiobookShelfRef.current.filter((b) => b.id !== currentBookId));
+      notify(`已将《${existing.title}》移出书架`);
+    } else {
+      const created = ensureCurrentBookOnShelf();
+      if (created) notify(`已将《${created.title}》加入书架`);
+    }
+  }, [currentTrack, currentBookId, ensureCurrentBookOnShelf, persistAudiobookShelf, notify]);
+
+  const handleCycleCurrentBookSkipIntro = useCallback(() => {
+    const entry = ensureCurrentBookOnShelf();
+    if (!entry) return;
+    const steps = [0, 15, 30, 60];
+    const nextVal = steps[(steps.indexOf(entry.skipIntroSec || 0) + 1) % steps.length];
+    const updated: AudiobookShelfEntry = { ...entry, skipIntroSec: nextVal, updatedAt: Date.now() };
+    persistAudiobookShelf([
+      updated,
+      ...audiobookShelfRef.current.filter((b) => b.id !== entry.id),
+    ]);
+    notify(nextVal > 0 ? `已设置本书记忆跳过片头 ${nextVal} 秒` : "已关闭跳过片头");
+  }, [ensureCurrentBookOnShelf, persistAudiobookShelf, notify]);
+
+  const handleImportTxtForBook = useCallback(
+    async (book: AudiobookItem) => {
+      const filePath = await pickTxtBookFile();
+      if (!filePath) return;
+      const existing = audiobookShelfRef.current.find((b) => b.id === book.id);
+      const updated: AudiobookShelfEntry = existing
+        ? { ...existing, txtPath: filePath, updatedAt: Date.now() }
+        : {
+            id: book.id,
+            sourceId: book.sourceId,
+            externalId: book.externalId,
+            title: book.title,
+            author: book.author,
+            coverUrl: book.coverUrl,
+            description: book.description,
+            chapterCount: book.chapterCount,
+            lastChapterIndex: 0,
+            lastChapterTitle: "",
+            lastPositionSec: 0,
+            skipIntroSec: 0,
+            txtPath: filePath,
+            updatedAt: Date.now(),
+          };
+      persistAudiobookShelf([
+        updated,
+        ...audiobookShelfRef.current.filter((b) => b.id !== book.id),
+      ]);
+      notify(`已为《${book.title}》绑定本地 TXT 原文，打开播放页即可边听边看`);
+    },
+    [persistAudiobookShelf, notify]
+  );
+
+  const handleImportTxtForCurrentBook = useCallback(async () => {
+    const entry = ensureCurrentBookOnShelf();
+    if (!entry) return;
+    const filePath = await pickTxtBookFile();
+    if (!filePath) return;
+    const updated: AudiobookShelfEntry = { ...entry, txtPath: filePath, updatedAt: Date.now() };
+    persistAudiobookShelf([
+      updated,
+      ...audiobookShelfRef.current.filter((b) => b.id !== entry.id),
+    ]);
+    notify(`已导入本地 TXT 原文并绑定至《${entry.title}》`);
+  }, [ensureCurrentBookOnShelf, persistAudiobookShelf, notify]);
+
+  const handleUpdateCurrentBookTxtChapter = useCallback(
+    (chapterIdx: number) => {
+      if (!currentBookId) return;
+      const existing = audiobookShelfRef.current.find((b) => b.id === currentBookId);
+      if (!existing) return;
+      const updated: AudiobookShelfEntry = { ...existing, txtChapterIdx: chapterIdx };
+      persistAudiobookShelf([
+        updated,
+        ...audiobookShelfRef.current.filter((b) => b.id !== existing.id),
+      ]);
+    },
+    [currentBookId, persistAudiobookShelf]
+  );
+
+  const handleAddRssFeed = useCallback((feed: AudiobookRssFeed) => {
+    setAudiobookRssFeeds((prev) => {
+      const next = [feed, ...prev.filter((f) => f.id !== feed.id)].slice(0, 30);
+      api.setSetting("audiobook_rss_feeds", JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleDeleteRssFeed = useCallback(
+    (feedId: string) => {
+      setAudiobookRssFeeds((prev) => {
+        const next = prev.filter((f) => f.id !== feedId);
+        api.setSetting("audiobook_rss_feeds", JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+      notify("已移除该 RSS 订阅");
+    },
+    [notify]
+  );
 
   const handleAdjustLyricOffset = useCallback(
     (delta: number | "reset") => {
@@ -1596,7 +1945,7 @@ export default function App() {
     const shouldSaveSession = !isPlaying || now - lastSessionSaveAtRef.current >= 5000;
     if (shouldSaveSession) {
       lastSessionSaveAtRef.current = now;
-      const compactQueue = queue.slice(0, 150).map(({ rawItem: _omit, ...clean }) => clean);
+      const compactQueue = queue.slice(0, 100).map(({ rawItem: _omit, ...clean }) => clean);
       const boundedIdx = Math.min(queueIndex, compactQueue.length - 1);
       api
         .setSetting(
@@ -1622,10 +1971,13 @@ export default function App() {
             .catch(() => {});
         }
       } else if (currentTime >= 15) {
+        // Re-insert so the most recently listened bookmark stays at the tail (LRU cap = 30)
+        delete longBookmarksRef.current[cur.id];
         longBookmarksRef.current[cur.id] = Math.floor(currentTime);
         const keys = Object.keys(longBookmarksRef.current);
-        if (keys.length > 40) {
-          delete longBookmarksRef.current[keys[0]];
+        while (keys.length > 30) {
+          const oldest = keys.shift();
+          if (oldest) delete longBookmarksRef.current[oldest];
         }
         api
           .setSetting("long_track_bookmarks", JSON.stringify(longBookmarksRef.current))
@@ -1784,6 +2136,60 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleTogglePlay, handleNext, handlePrev]);
 
+  // Android system Back gesture hierarchy: Modals -> Queue -> (Driving/FullPlayer/Detail) -> Root Tab -> Double-back to background
+  const lastRootBackRef = useRef<number>(0);
+  const queueSwipeRef = useRef<SwipeTracker | null>(null);
+
+  useBackHandler(
+    showAudioEffectModal ||
+      showThemeModal ||
+      showSleepTimerModal ||
+      showAboutModal ||
+      showImportWizard,
+    () => {
+      if (showAudioEffectModal) setShowAudioEffectModal(false);
+      else if (showThemeModal) setShowThemeModal(false);
+      else if (showSleepTimerModal) setShowSleepTimerModal(false);
+      else if (showAboutModal) setShowAboutModal(false);
+      else if (showImportWizard) setShowImportWizard(false);
+      return true;
+    },
+    90
+  );
+
+  useBackHandler(
+    showQueue,
+    () => {
+      setShowQueue(false);
+      return true;
+    },
+    80
+  );
+
+  useBackHandler(
+    true,
+    () => {
+      if (activeTab !== "discover") {
+        setActiveTab("discover");
+        return true;
+      }
+      const now = Date.now();
+      if (now - lastRootBackRef.current < 2000) {
+        lastRootBackRef.current = 0;
+        const bridge = getAndroidBridge();
+        if (bridge?.moveToBackground) {
+          bridge.moveToBackground();
+          return true;
+        }
+        return false;
+      }
+      lastRootBackRef.current = now;
+      notify("再返回一次切入后台继续播放");
+      return true;
+    },
+    10
+  );
+
   // ---- Offline Download Handlers ----
 
   const downloadOneInternal = useCallback(async (track: Track): Promise<Track> => {
@@ -1819,6 +2225,42 @@ export default function App() {
     },
     [notify]
   );
+
+  // Keep Android status bar & navigation bar matched to dark FullPlayer / DrivingMode (eliminates white bars on Light theme!)
+  useEffect(() => {
+    const android = getAndroidBridge();
+    if (!android?.setSystemTheme) return;
+    if (showDrivingMode) {
+      android.setSystemTheme("#000000", false);
+    } else if (showFullPlayer) {
+      android.setSystemTheme("#070a10", false);
+    } else {
+      const spec = getThemeSpec(themeId);
+      android.setSystemTheme(spec.bgHex, Boolean(spec.isLight));
+    }
+  }, [showFullPlayer, showDrivingMode, themeId]);
+
+  useEffect(() => {
+    if (showAboutModal) {
+      api.getDownloadStorageStats().then(setDownloadStorageStats).catch(() => {});
+    }
+  }, [showAboutModal]);
+
+  const handleClearImageCache = useCallback(async () => {
+    try {
+      const freed = await api.clearImageCache();
+      await refreshDownloads();
+      const label =
+        freed >= 1024 * 1024
+          ? `${(freed / (1024 * 1024)).toFixed(1)} MB`
+          : freed >= 1024
+          ? `${Math.round(freed / 1024)} KB`
+          : `${freed} B`;
+      notify(freed > 0 ? `已清理本地图片缓存，释放 ${label}` : "本地图片缓存已为空");
+    } catch (e) {
+      notify(`清理图片缓存失败: ${e}`);
+    }
+  }, [refreshDownloads, notify]);
 
   const handleClearAllDownloads = useCallback(async () => {
     try {
@@ -2657,7 +3099,8 @@ export default function App() {
     activeTab === "recent" ||
     activeTab === "library" ||
     activeTab === "playlists" ||
-    activeTab === "downloads";
+    activeTab === "downloads" ||
+    activeTab === "plugins";
   const selectMineSubTab = useCallback((sub: MineSubTab) => {
     setLastMineTab(sub);
     setActiveTab(sub);
@@ -2754,8 +3197,18 @@ export default function App() {
           <span>发现与榜单</span>
         </button>
         <button
+          className={`nav-item ${activeTab === "audiobooks" ? "active" : ""}`}
+          onClick={() => setActiveTab("audiobooks")}
+        >
+          <BookOpen size={17} />
+          <span>有声听书</span>
+          {audiobookShelf.length > 0 && (
+            <span className="nav-badge">{audiobookShelf.length}</span>
+          )}
+        </button>
+        <button
           className={`nav-item ${activeTab === "plugins" ? "active" : ""}`}
-          onClick={() => setActiveTab("plugins")}
+          onClick={() => selectMineSubTab("plugins")}
         >
           <Plug size={17} />
           <span>音源插件</span>
@@ -2844,6 +3297,7 @@ export default function App() {
             playlistsCount={playlists.length}
             downloadsCount={downloadedTracks.length}
             activeDownloadCount={activeDownloadCount}
+            pluginsCount={enabledPluginCount}
             currentThemeName={getThemeSpec(themeId).name}
             batteryKeepAliveOk={batteryKeepAliveOk}
             onSelectSubTab={selectMineSubTab}
@@ -2874,6 +3328,23 @@ export default function App() {
             onSaveTracksAsPlaylist={handleSaveTracksAsPlaylist}
             onCreatePlaylist={handleCreatePlaylist}
             onOpenPluginsTab={handleOpenPluginsTab}
+            onNotify={notify}
+          />
+        ) : activeTab === "audiobooks" ? (
+          <AudiobooksView
+            shelf={audiobookShelf}
+            rssFeeds={audiobookRssFeeds}
+            currentTrackId={currentTrack?.id || null}
+            downloadedIds={downloadedIds}
+            activeDownloads={activeDownloads}
+            onPlayBookChapters={handlePlayBookChapters}
+            onToggleShelf={handleToggleBookShelf}
+            onRemoveFromShelf={handleRemoveBookFromShelf}
+            onImportTxtForBook={handleImportTxtForBook}
+            onAddRssFeed={handleAddRssFeed}
+            onDeleteRssFeed={handleDeleteRssFeed}
+            onDownloadTrack={handleDownloadTrack}
+            onDownloadBatch={handleDownloadBatch}
             onNotify={notify}
           />
         ) : activeTab === "plugins" ? (
@@ -2909,6 +3380,7 @@ export default function App() {
             serverInfo={serverInfo}
             onChangeDownloadDir={handleChangeDownloadDir}
             onToggleWifiOnlyDownload={handleToggleWifiOnlyDownload}
+            onClearImageCache={handleClearImageCache}
             onClearAllDownloads={handleClearAllDownloads}
             onPlayTrackList={handlePlayTrackList}
             onToggleFavorite={handleToggleFavorite}
@@ -2993,18 +3465,18 @@ export default function App() {
           <span>发现</span>
         </button>
         <button
+          className={activeTab === "audiobooks" ? "active" : ""}
+          onClick={() => setActiveTab("audiobooks")}
+        >
+          <BookOpen size={19} />
+          <span>听书</span>
+        </button>
+        <button
           className={isMineTab ? "active" : ""}
           onClick={() => setActiveTab(lastMineTab)}
         >
           <User size={19} />
           <span>我的</span>
-        </button>
-        <button
-          className={activeTab === "plugins" ? "active" : ""}
-          onClick={() => setActiveTab("plugins")}
-        >
-          <Plug size={19} />
-          <span>插件</span>
         </button>
         <button onClick={() => setShowDrivingMode(true)}>
           <Car size={19} />
@@ -3014,7 +3486,17 @@ export default function App() {
 
       {/* Play Queue Drawer */}
       {showQueue && (
-        <aside className="queue-drawer">
+        <aside
+          className="queue-drawer"
+          onTouchStart={(e) => {
+            queueSwipeRef.current = createSwipeStart(e);
+          }}
+          onTouchEnd={(e) => {
+            const dir = detectSwipeEnd(queueSwipeRef.current, e, { minDx: 64 });
+            queueSwipeRef.current = null;
+            if (dir === "right") setShowQueue(false);
+          }}
+        >
           <div
             style={{
               display: "flex",
@@ -3108,7 +3590,10 @@ export default function App() {
             (currentTrack ? downloadedIds.has(currentTrack.id) : false)
           }
           downloadState={currentTrack ? activeDownloads[currentTrack.id] : undefined}
+          queue={queue}
+          queueIndex={queueIndex}
           queueLength={queue.length}
+          bookShelfEntry={currentBookShelfEntry}
           soundEffect={soundEffect}
           sleepTimerLabel={sleepTimerLabel}
           floatingLyricsOpen={floatingLyricsOpen}
@@ -3117,10 +3602,15 @@ export default function App() {
           onResumeAudioFromMv={handleResumeAudioFromMv}
           onPrev={handlePrev}
           onNext={handleNext}
+          onSelectQueueIndex={(idx) => playAtIndex(queue, idx)}
           onSeek={handleSeek}
           onCyclePlaybackRate={handleCyclePlaybackRate}
           onCyclePlayMode={handleCyclePlayMode}
           onToggleFavorite={handleToggleFavorite}
+          onToggleBookShelf={handleToggleCurrentBookShelf}
+          onCycleSkipIntro={handleCycleCurrentBookSkipIntro}
+          onImportBookTxt={handleImportTxtForCurrentBook}
+          onUpdateBookTxtChapter={handleUpdateCurrentBookTxtChapter}
           onDownloadTrack={handleDownloadTrack}
           onToggleAutoOnlineLyrics={handleToggleAutoOnlineLyrics}
           onToggleStatusBarLyric={handleToggleStatusBarLyric}
@@ -3154,6 +3644,9 @@ export default function App() {
           currentTime={currentTime}
           duration={duration}
           lyricOffset={currentLyricOffset}
+          playbackRate={playbackRate}
+          queueIndex={queueIndex}
+          queueLength={queue.length}
           sleepTimerLabel={sleepTimerLabel}
           lyrics={lyrics}
           playlists={playlists}
@@ -3162,6 +3655,7 @@ export default function App() {
           onNext={handleNext}
           onSeek={handleSeek}
           onToggleFavorite={handleToggleFavorite}
+          onCyclePlaybackRate={handleCyclePlaybackRate}
           onCyclePlayMode={handleCyclePlayMode}
           onCycleBtLyricMode={handleCycleBtLyricMode}
           onCycleSoundEffect={handleCycleSoundEffect}
@@ -3185,7 +3679,11 @@ export default function App() {
 
       {/* About & Version Modal */}
       {showAboutModal && (
-        <AboutModal onClose={() => setShowAboutModal(false)} />
+        <AboutModal
+          imageCacheBytes={downloadStorageStats?.coverCacheBytes || 0}
+          onClearImageCache={handleClearImageCache}
+          onClose={() => setShowAboutModal(false)}
+        />
       )}
 
       {/* External Playlist Cross-Source Import Wizard */}
