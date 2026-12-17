@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -12,8 +16,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
+import kotlin.math.sqrt
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
@@ -28,10 +34,63 @@ import org.json.JSONObject
 class MainActivity : TauriActivity() {
 
     private var activeWebView: WebView? = null
+    private var sensorManager: SensorManager? = null
+    private var shakeDetectorEnabled: Boolean = false
+    private var shakeRegistered: Boolean = false
+    private var lastShakeTriggerMs: Long = 0L
+    private var lastPeakMs: Long = 0L
+    private var peakCount: Int = 0
+
+    private val shakeListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent?) {
+            if (!shakeDetectorEnabled || event == null || event.values.size < 3) return
+            val x = event.values[0]
+            val y = event.values[1]
+            val z = event.values[2]
+            val gForce = sqrt(x * x + y * y + z * z) / SensorManager.GRAVITY_EARTH
+            val now = System.currentTimeMillis()
+            // Require two brisk acceleration spikes (>2.25G) within 550ms to filter out walking/driving bumps
+            if (gForce > 2.25f) {
+                if (now - lastPeakMs <= 550L) {
+                    peakCount += 1
+                } else {
+                    peakCount = 1
+                }
+                lastPeakMs = now
+                if (peakCount >= 2 && now - lastShakeTriggerMs >= 1400L) {
+                    peakCount = 0
+                    lastShakeTriggerMs = now
+                    runOnUiThread {
+                        activeWebView?.performHapticFeedback(
+                            HapticFeedbackConstants.LONG_PRESS
+                        )
+                        activeWebView?.evaluateJavascript(
+                            "window.__litetuneNativeEvent && window.__litetuneNativeEvent(\"shake\", \"{}\");",
+                            null
+                        )
+                    }
+                }
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    private fun updateShakeRegistration() {
+        val sm = sensorManager ?: return
+        if (shakeDetectorEnabled && !shakeRegistered) {
+            val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+            shakeRegistered = sm.registerListener(shakeListener, accel, SensorManager.SENSOR_DELAY_UI)
+        } else if (!shakeDetectorEnabled && shakeRegistered) {
+            sm.unregisterListener(shakeListener)
+            shakeRegistered = false
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         applySystemBarInsets()
         requestRuntimePermissions()
 
@@ -96,7 +155,24 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(AndroidCarBridge(), "LiteTuneAndroid")
     }
 
+    override fun onResume() {
+        super.onResume()
+        updateShakeRegistration()
+    }
+
+    override fun onPause() {
+        if (shakeRegistered) {
+            sensorManager?.unregisterListener(shakeListener)
+            shakeRegistered = false
+        }
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        if (shakeRegistered) {
+            sensorManager?.unregisterListener(shakeListener)
+            shakeRegistered = false
+        }
         CarMediaService.eventDispatcher = null
         activeWebView = null
         super.onDestroy()
@@ -346,6 +422,27 @@ class MainActivity : TauriActivity() {
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     controller.isAppearanceLightStatusBars = isLight
                     controller.isAppearanceLightNavigationBars = isLight
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setShakeDetectorEnabled(enabled: Boolean) {
+            runOnUiThread {
+                shakeDetectorEnabled = enabled
+                peakCount = 0
+                updateShakeRegistration()
+            }
+        }
+
+        @JavascriptInterface
+        fun triggerHaptic() {
+            runOnUiThread {
+                try {
+                    activeWebView?.performHapticFeedback(
+                        HapticFeedbackConstants.LONG_PRESS
+                    )
                 } catch (_: Exception) {
                 }
             }

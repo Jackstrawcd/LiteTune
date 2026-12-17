@@ -383,7 +383,7 @@ export const DEFAULT_DOMESTIC_SUBSCRIPTIONS: DefaultSubscriptionSpec[] = [
     autoSyncOnBoot: true,
   },
   {
-    name: "MusicFree 官方 Gitee 源（猫耳FM / 歌词等 · 直连）",
+    name: "MusicFree 官方 Gitee 源（歌词等辅助插件 · 直连）",
     url: "https://gitee.com/maotoumao/MusicFreePlugins/raw/master/plugins.json",
     autoSyncOnBoot: false,
   },
@@ -394,7 +394,7 @@ export const DEFAULT_DOMESTIC_SUBSCRIPTIONS: DefaultSubscriptionSpec[] = [
  * that should be excluded from default subscription syncs and cleaned up automatically.
  */
 const BLOCKED_DEFAULT_PLUGIN_REGEX =
-  /蓝奏云|lanzou|audiomack|阿里云盘|aliyundrive|aliyun|webdav|navidrome|alist|youtube|internet\s*archive|歌曲宝|gequbao|快手|kuaishou|音悦台|yinyuetai|小秋|小蜜|5sing|千千|suno|喜马拉雅|蜻蜓|懒人听书|音乐磁场|hifini|myfreemp3|2t58|夸克|百度网盘|pikpak|spotify|soundcloud|deezer|tidal/i;
+  /蓝奏云|lanzou|audiomack|\budio\b|猫耳|maoer|阿里云盘|aliyundrive|aliyun|webdav|navidrome|alist|youtube|internet\s*archive|歌曲宝|gequbao|快手|kuaishou|音悦台|yinyuetai|小秋|小蜜|5sing|千千|suno|喜马拉雅|蜻蜓|懒人听书|音乐磁场|hifini|myfreemp3|2t58|夸克|百度网盘|pikpak|spotify|soundcloud|deezer|tidal/i;
 
 const DUPLICATE_BILIBILI_REGEX = /^(bilibili|哔哩哔哩|b站|b站音频|b站音乐)$/i;
 

@@ -137,7 +137,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
         </div>
         <div className="track-main">
           <MarqueeText
-            text={track ? track.title : "LiteTune 就绪"}
+            text={track ? track.title : "LiteTune音乐 就绪"}
             className="track-title"
           />
           <div className="track-artist">

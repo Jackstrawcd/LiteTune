@@ -57,6 +57,7 @@ import {
   installSinglePluginFromCode,
   installSinglePluginFromUrl,
   loadPluginsFromRecords,
+  markPluginMediaFailed,
   resolveRawMediaSource,
   resolveTrackAudio,
   resolveTrackLyrics,
@@ -230,6 +231,8 @@ export default function App() {
   }>({ togglePlay: () => {}, prev: () => {}, next: () => {} });
   const consecutiveErrorsRef = useRef(0);
   const autoSkipTimerRef = useRef<number | null>(null);
+  const fallbackRetriedTrackIdRef = useRef<string | null>(null);
+  const lastResolvedByFallbackRef = useRef<boolean>(false);
   const lastTimeUpdateRef = useRef(0);
   const lastBtLyricRef = useRef("");
   const selectedPlaylistIdRef = useRef<string | null>(null);
@@ -753,8 +756,8 @@ export default function App() {
           }
         }
 
-        // One-time cleanup: remove unusable/login-only/VPN-only plugins (蓝奏云, Audiomack, Archive, etc.)
-        const cleanedUnusable = await api.getSetting("cleanup_unusable_plugins_v1");
+        // One-time cleanup: remove unusable/login-only/VPN-only plugins (Udio, 猫耳FM, 蓝奏云, Audiomack, Archive, etc.)
+        const cleanedUnusable = await api.getSetting("cleanup_unusable_plugins_v2");
         if (!cleanedUnusable) {
           const allRecs = await api.getPlugins();
           for (const rec of allRecs) {
@@ -768,7 +771,7 @@ export default function App() {
               await api.deletePluginSubscription(s.id).catch(() => {});
             }
           }
-          await api.setSetting("cleanup_unusable_plugins_v1", "1");
+          await api.setSetting("cleanup_unusable_plugins_v2", "1");
         }
 
         const subsSeeded = await api.getSetting("default_subs_seeded_v1");
@@ -875,7 +878,12 @@ export default function App() {
       index: number,
       overrideMode?: PlayMode,
       isAutoSkip = false,
-      opts?: { startInMv?: boolean; startAtSec?: number; autoPlay?: boolean }
+      opts?: {
+        startInMv?: boolean;
+        startAtSec?: number;
+        autoPlay?: boolean;
+        skipPrimaryPlugin?: boolean;
+      }
     ) => {
       if (list.length === 0) {
         notify("当前列表为空");
@@ -895,6 +903,9 @@ export default function App() {
       }
       if (!isAutoSkip) {
         consecutiveErrorsRef.current = 0;
+      }
+      if (!opts?.skipPrimaryPlugin) {
+        fallbackRetriedTrackIdRef.current = null;
       }
 
       const safeIndex = ((index % list.length) + list.length) % list.length;
@@ -978,9 +989,18 @@ export default function App() {
         const resolved = await resolveTrackAudio(
           target,
           loadedPluginsRef.current,
-          serverInfo
+          serverInfo,
+          "standard",
+          { skipPrimaryPlugin: Boolean(opts?.skipPrimaryPlugin) }
         );
         if (reqId !== playRequestIdRef.current || mvActiveRef.current) return;
+
+        lastResolvedByFallbackRef.current = Boolean(
+          opts?.skipPrimaryPlugin ||
+            resolved.resolvedBy?.includes("跨源匹配") ||
+            target.localPath ||
+            isAudiobookTrack(target)
+        );
 
         const androidBridge = getAndroidBridge();
         if (androidBridge) {
@@ -1744,6 +1764,26 @@ export default function App() {
     (reason: string) => {
       const q = queueRef.current;
       const reqId = playRequestIdRef.current;
+
+      // If an online third-party plugin returned a broken/expired URL at runtime,
+      // cool down that plugin and immediately retry the SAME track via cross-source fallback (Bilibili)!
+      if (
+        currentTrack &&
+        !currentTrack.localPath &&
+        !isAudiobookTrack(currentTrack) &&
+        currentTrack.sourceId &&
+        currentTrack.sourceId !== "builtin_bilibili_music" &&
+        !lastResolvedByFallbackRef.current &&
+        fallbackRetriedTrackIdRef.current !== currentTrack.id &&
+        q[queueIndex]?.id === currentTrack.id
+      ) {
+        markPluginMediaFailed(currentTrack.sourceId);
+        fallbackRetriedTrackIdRef.current = currentTrack.id;
+        notify(`「${currentTrack.title}」原音源失效，自动切换全曲兜底源...`);
+        void playAtIndex(q, queueIndex, undefined, true, { skipPrimaryPlugin: true });
+        return;
+      }
+
       const maxSkips = Math.min(6, q.length - 1);
       if (q.length > 1 && consecutiveErrorsRef.current < maxSkips) {
         consecutiveErrorsRef.current += 1;
@@ -3183,8 +3223,10 @@ export default function App() {
       {/* Desktop Sidebar */}
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">L</div>
-          <span className="brand-name">LiteTune</span>
+          <div className="brand-mark brand-mark-img">
+            <img src="/app-icon.png" alt="LiteTune音乐" className="brand-logo-img" />
+          </div>
+          <span className="brand-name">LiteTune音乐</span>
           <span className="brand-tag">无广告</span>
         </div>
 

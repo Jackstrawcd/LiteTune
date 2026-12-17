@@ -954,32 +954,82 @@ function getRawItemForTrack(track: Track): Record<string, unknown> {
 }
 
 function normalizeStr(s: string): string {
-  return s.toLowerCase().replace(/[\s()（）【】[\]\-_·.,!?'"]+/g, "");
+  return s.toLowerCase().replace(/[\s()（）【】[\]《》<>「」『』\-_·.,!?'"/\\]+/g, "");
+}
+
+function stripTrackTitleNoise(title: string): string {
+  return title
+    .replace(/^\d{1,3}[\s._-]+/, "")
+    .replace(/[\(（\[【].*?[\)）\]】]/g, " ")
+    .replace(/\b(?:feat\.?|ft\.?|live|dj|remix|ver\.?|version|mv|hq|sq|flac|mp3)\b/gi, " ")
+    .replace(/\s*[-–—]\s*(?:电视剧|电影|动画|游戏|综艺|插曲|片尾曲|主题曲|片头曲).*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function scoreMatch(target: Track, candidate: Track): number {
-  const t1 = normalizeStr(target.title);
-  const t2 = normalizeStr(candidate.title);
-  const a1 = normalizeStr(target.artist);
+  const t1Raw = normalizeStr(target.title);
+  const t1Clean = normalizeStr(stripTrackTitleNoise(target.title));
+  const t2Raw = normalizeStr(candidate.title);
+  const t2Clean = normalizeStr(stripTrackTitleNoise(candidate.title));
+
+  const primaryArtist =
+    target.artist && target.artist !== "未知歌手"
+      ? normalizeStr(target.artist.split(/[,，/&、]/)[0] || target.artist)
+      : "";
   const a2 = normalizeStr(candidate.artist);
+
   let score = 0;
-  if (t1 && t2) {
-    if (t1 === t2) score += 60;
-    else if (t2.includes(t1) || t1.includes(t2)) score += 35;
+
+  // Title match (prefer cleaned title match so "(Live)" / "【无损】" don't break matching)
+  if (t1Clean && t2Clean) {
+    if (t1Clean === t2Clean) score += 65;
+    else if (t2Raw.includes(t1Clean) || t2Clean.includes(t1Clean)) score += 45;
+    else if (t1Clean.length >= 2 && t2Clean.length >= 2 && t1Clean.includes(t2Clean)) score += 32;
+  } else if (t1Raw && t2Raw) {
+    if (t1Raw === t2Raw) score += 60;
+    else if (t2Raw.includes(t1Raw) || t1Raw.includes(t2Raw)) score += 35;
   }
-  if (a1 && a2) {
-    if (a1 === a2) score += 40;
-    else if (a2.includes(a1) || a1.includes(a2)) score += 25;
+
+  // Artist match: on Bilibili the singer name is almost always inside candidate.title rather than UP uploader name
+  if (primaryArtist && primaryArtist.length >= 2) {
+    if (a2 === primaryArtist) score += 40;
+    else if (a2.includes(primaryArtist) || t2Raw.includes(primaryArtist)) score += 28;
   }
+
+  // Slight preference for normal song duration (60s - 12min) and penalize tutorials/reactions unless requested
+  if (candidate.duration >= 60 && candidate.duration <= 720) {
+    score += 5;
+  }
+  const candLower = candidate.title.toLowerCase();
+  const targetLower = target.title.toLowerCase();
+  if (
+    /(教程|教学|反应|reaction|解说|扒谱|简谱|吉他谱|钢琴教学|翻跳)/i.test(candLower) &&
+    !/(教程|教学|反应|reaction|解说)/i.test(targetLower)
+  ) {
+    score -= 35;
+  }
+
   return score;
 }
 
 const primaryMediaCooldown = new Map<string, number>();
 
+export function markPluginMediaFailed(pluginId?: string | null, durationMs = 5 * 60 * 1000): void {
+  if (!pluginId || pluginId === "builtin_bilibili_music") return;
+  primaryMediaCooldown.set(pluginId, Date.now() + durationMs);
+}
+
+export function isPluginMediaCooledDown(pluginId?: string | null): boolean {
+  if (!pluginId) return false;
+  return Date.now() < (primaryMediaCooldown.get(pluginId) || 0);
+}
+
 export async function resolveRawMediaSource(
   track: Track,
   plugins: LoadedPlugin[],
-  quality = "standard"
+  quality = "standard",
+  options?: { skipPrimaryPlugin?: boolean }
 ): Promise<MediaSourceResult> {
   // 0. Built-in audiobook sources (Bilibili Audiobooks / Ximalaya Free / Podcast RSS)
   if (isAudiobookTrack(track)) {
@@ -990,7 +1040,7 @@ export async function resolveRawMediaSource(
   const primary = plugins.find(
     (p) => p.record.id === track.sourceId && p.record.enabled && p.instance.getMediaSource
   );
-  if (primary) {
+  if (primary && !options?.skipPrimaryPlugin) {
     const cooledUntil = primaryMediaCooldown.get(primary.record.id) || 0;
     if (Date.now() > cooledUntil) {
       try {
@@ -1001,21 +1051,21 @@ export async function resolveRawMediaSource(
             window.setTimeout(() => rej(new Error("主音源解析超时")), 4500)
           ),
         ]);
-        if (media?.url) {
+        if (media?.url && /^https?:\/\//i.test(media.url.trim())) {
           const headers: Record<string, string> = { ...(media.headers || {}) };
           if (media.userAgent && !headers["User-Agent"]) {
             headers["User-Agent"] = media.userAgent;
           }
           return {
-            url: media.url,
+            url: media.url.trim(),
             headers,
             resolvedBy: primary.record.name,
           };
         }
-        primaryMediaCooldown.set(primary.record.id, Date.now() + 5 * 60 * 1000);
+        markPluginMediaFailed(primary.record.id);
       } catch (err) {
         console.warn(`主音源 [${primary.record.name}] 解析失败，启用快速跨源兜底:`, err);
-        primaryMediaCooldown.set(primary.record.id, Date.now() + 5 * 60 * 1000);
+        markPluginMediaFailed(primary.record.id);
       }
     }
   }
@@ -1029,17 +1079,14 @@ export async function resolveRawMediaSource(
         p.record.id !== primary?.record.id &&
         p.capabilities.search &&
         typeof p.instance.getMediaSource === "function" &&
-        Date.now() > (primaryMediaCooldown.get(p.record.id) || 0)
+        !isPluginMediaCooledDown(p.record.id)
     )
     .sort((a, b) => a.record.priority - b.record.priority);
 
-  const cleanTitle = track.title
-    .replace(/^\d{1,3}[\s._-]+/, "")
-    .replace(/[\(（\[【].*?[\)）\]】]/g, "")
-    .trim();
+  const cleanTitle = stripTrackTitleNoise(track.title) || track.title.trim();
   const cleanArtist =
-    track.artist === "未知歌手" ? "" : track.artist.split(/[,，/&]/)[0].trim();
-  const keyword = `${cleanTitle || track.title} ${cleanArtist}`.trim();
+    track.artist === "未知歌手" ? "" : track.artist.split(/[,，/&、]/)[0].trim();
+  const keyword = `${cleanTitle} ${cleanArtist}`.trim();
 
   for (const fb of fallbacks) {
     try {
@@ -1049,7 +1096,19 @@ export async function resolveRawMediaSource(
           window.setTimeout(() => rej(new Error("兜底搜索超时")), 6000)
         ),
       ]);
-      const candidates = (res?.data || []).map((it) => musicFreeItemToTrack(fb, it));
+      let candidates = (res?.data || []).map((it) => musicFreeItemToTrack(fb, it));
+
+      // If "title + artist" returned nothing, retry once with cleanTitle alone
+      if (candidates.length === 0 && cleanArtist && cleanTitle.length >= 2) {
+        const resTitleOnly = await Promise.race([
+          fb.instance.search!(cleanTitle, 1, "music"),
+          new Promise<null>((_, rej) =>
+            window.setTimeout(() => rej(new Error("兜底搜索超时")), 5000)
+          ),
+        ]).catch(() => null);
+        candidates = (resTitleOnly?.data || []).map((it) => musicFreeItemToTrack(fb, it));
+      }
+
       if (candidates.length === 0) continue;
 
       candidates.sort((a, b) => scoreMatch(track, b) - scoreMatch(track, a));
@@ -1062,13 +1121,13 @@ export async function resolveRawMediaSource(
           window.setTimeout(() => rej(new Error("兜底音频解析超时")), 5000)
         ),
       ]);
-      if (media?.url) {
+      if (media?.url && /^https?:\/\//i.test(media.url.trim())) {
         const headers: Record<string, string> = { ...(media.headers || {}) };
         if (media.userAgent && !headers["User-Agent"]) {
           headers["User-Agent"] = media.userAgent;
         }
         return {
-          url: media.url,
+          url: media.url.trim(),
           headers,
           resolvedBy: `${fb.record.name} (跨源匹配)`,
         };
@@ -1085,7 +1144,8 @@ export async function resolveTrackAudio(
   track: Track,
   plugins: LoadedPlugin[],
   serverInfo: ServerInfo,
-  quality = "standard"
+  quality = "standard",
+  options?: { skipPrimaryPlugin?: boolean }
 ): Promise<MediaSourceResult> {
   // 1. Offline-first: local file always wins!
   const localUrl = getTrackStreamUrl(track, serverInfo);
@@ -1093,7 +1153,7 @@ export async function resolveTrackAudio(
     return { url: localUrl, resolvedBy: "本地音频" };
   }
 
-  const raw = await resolveRawMediaSource(track, plugins, quality);
+  const raw = await resolveRawMediaSource(track, plugins, quality, options);
   return {
     url: buildRemoteProxyUrl(raw.url, raw.headers, serverInfo, track.duration || 0),
     headers: raw.headers,

@@ -64,7 +64,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
         <div className="panel-header">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Info size={18} color="var(--accent)" />
-            <h3>关于 LiteTune</h3>
+            <h3>关于 LiteTune音乐</h3>
           </div>
           <button className="btn-icon" onClick={onClose} title="关闭">
             <X size={18} />
@@ -72,10 +72,12 @@ export const AboutModal: React.FC<AboutModalProps> = ({
         </div>
 
         <div className="about-hero">
-          <div className="about-logo">L</div>
+          <div className="about-logo about-logo-img">
+            <img src="/app-icon.png" alt="LiteTune音乐" className="brand-logo-img" />
+          </div>
           <div className="about-hero-text">
             <div className="about-title-row">
-              <span className="about-app-name">LiteTune</span>
+              <span className="about-app-name">LiteTune音乐</span>
               <span className="about-version-pill">v{version}</span>
             </div>
             <div className="about-tagline">

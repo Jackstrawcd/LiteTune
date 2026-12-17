@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Dices,
   Disc3,
   Download,
   Film,
@@ -40,6 +41,7 @@ import {
   type SwipeTracker,
 } from "../services/touchGestures";
 import { CoverImage } from "./CoverImage";
+import { ShakeRadioPanel } from "./ShakeRadioPanel";
 import { ActionSheetModal } from "./TrackActionSheet";
 import type {
   DownloadProgressEvent,
@@ -102,8 +104,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
   const topListPlugins = enabledPlugins.filter((p) => p.capabilities.topLists);
   const sheetPlugins = enabledPlugins.filter((p) => p.capabilities.sheets);
 
-  // Browse mode: topLists vs recommendSheets
-  const [browseMode, setBrowseMode] = useState<"toplists" | "sheets">("toplists");
+  // Browse mode: topLists vs recommendSheets vs shake random mix
+  const [browseMode, setBrowseMode] = useState<"toplists" | "sheets" | "shake">("toplists");
+  const [shakeMounted, setShakeMounted] = useState(false);
 
   // Search state (paginated)
   const [keyword, setKeyword] = useState("");
@@ -1062,7 +1065,17 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
                     className={`discover-segment-btn ${browseMode === "sheets" ? "active" : ""}`}
                     onClick={() => setBrowseMode("sheets")}
                   >
-                    <Disc3 size={15} /> 推荐歌单广场
+                    <Disc3 size={15} /> 歌单广场
+                  </button>
+                  <button
+                    className={`discover-segment-btn shake-tab-btn ${browseMode === "shake" ? "active" : ""}`}
+                    onClick={() => {
+                      setBrowseMode("shake");
+                      setShakeMounted(true);
+                      setTagsExpanded(false);
+                    }}
+                  >
+                    <Dices size={15} /> 随心听
                   </button>
                 </div>
               </div>
@@ -1165,7 +1178,23 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
               )}
             </div>
 
-            {loadingDetail ? (
+            {shakeMounted && (
+              <div style={{ display: browseMode === "shake" ? "block" : "none" }}>
+                <ShakeRadioPanel
+                  plugins={plugins}
+                  favoriteIds={favoriteIds}
+                  isActive={browseMode === "shake" && !activeDetail && !isMobileSearchMode}
+                  renderTrackRows={renderTrackRows}
+                  onPlayTrackList={onPlayTrackList}
+                  onSaveTracksAsPlaylist={onSaveTracksAsPlaylist}
+                  onDownloadBatch={onDownloadBatch}
+                  onOpenPluginsTab={onOpenPluginsTab}
+                  onNotify={onNotify}
+                />
+              </div>
+            )}
+
+            {browseMode === "shake" ? null : loadingDetail ? (
               <div className="empty-state">
                 <Loader2 size={32} className="spin" color="#3ddc97" />
                 <p>正在抓取完整曲目列表...</p>

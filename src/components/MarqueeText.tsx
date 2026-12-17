@@ -13,27 +13,49 @@ export const MarqueeText: React.FC<MarqueeTextProps> = React.memo(
     const [durationSec, setDurationSec] = useState(10);
 
     useEffect(() => {
+      let rafId: number | null = null;
+
       const check = () => {
         const wrap = wrapRef.current;
         const measure = measureRef.current;
         if (!wrap || !measure) return;
-        const isOverflowing = measure.scrollWidth > wrap.clientWidth + 4;
-        setOverflow(isOverflowing);
-        if (isOverflowing) {
-          setDurationSec(Math.max(8, Math.min(26, measure.scrollWidth / 34)));
-        }
+        const wrapWidth = wrap.clientWidth;
+        const textWidth = measure.scrollWidth;
+        if (wrapWidth <= 0) return;
+
+        // Hysteresis deadband prevents layout-feedback oscillation near the overflow threshold
+        setOverflow((prev) => {
+          const next = prev
+            ? textWidth > wrapWidth - 2
+            : textWidth > wrapWidth + 6;
+          if (next) {
+            setDurationSec(Math.max(8, Math.min(26, textWidth / 34)));
+          }
+          return next;
+        });
+      };
+
+      const scheduleCheck = () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          check();
+        });
       };
 
       check();
       const ro =
-        typeof ResizeObserver !== "undefined" ? new ResizeObserver(check) : null;
+        typeof ResizeObserver !== "undefined"
+          ? new ResizeObserver(scheduleCheck)
+          : null;
       if (ro && wrapRef.current) {
         ro.observe(wrapRef.current);
       }
-      window.addEventListener("resize", check);
+      window.addEventListener("resize", scheduleCheck);
       return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
         ro?.disconnect();
-        window.removeEventListener("resize", check);
+        window.removeEventListener("resize", scheduleCheck);
       };
     }, [text]);
 

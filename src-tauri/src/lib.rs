@@ -878,7 +878,7 @@ fn toggle_floating_lyrics(app: AppHandle) -> Result<bool, String> {
             "floating-lyrics",
             WebviewUrl::App("index.html?window=floating-lyrics".into()),
         )
-        .title("LiteTune 迷你歌词")
+        .title("LiteTune音乐 迷你歌词")
         .inner_size(640.0, 92.0)
         .min_inner_size(340.0, 76.0)
         .resizable(true)
@@ -936,13 +936,13 @@ fn send_floating_lyric_cmd(app: AppHandle, cmd: String) -> Result<(), String> {
 
 #[cfg(desktop)]
 fn setup_desktop_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let show_item = MenuItem::with_id(app, "show", "显示 LiteTune 主窗口", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", "显示 LiteTune音乐 主窗口", true, None::<&str>)?;
     let play_item = MenuItem::with_id(app, "toggle-play", "播放 / 暂停", true, None::<&str>)?;
     let prev_item = MenuItem::with_id(app, "prev", "上一曲", true, None::<&str>)?;
     let next_item = MenuItem::with_id(app, "next", "下一曲", true, None::<&str>)?;
     let lyrics_item = MenuItem::with_id(app, "toggle-lyrics", "桌面迷你歌词", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出 LiteTune", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出 LiteTune音乐", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
@@ -960,7 +960,7 @@ fn setup_desktop_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
 
     let mut tray_builder = TrayIconBuilder::with_id("litetune-tray")
         .menu(&menu)
-        .tooltip("LiteTune 无广告音乐播放器")
+        .tooltip("LiteTune音乐 · 无广告音乐播放器")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {

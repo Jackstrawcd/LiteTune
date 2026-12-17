@@ -34,6 +34,8 @@ export interface AndroidCarBridge {
   setKeepScreenOn?: (enabled: boolean) => void;
   setSystemTheme?: (bgHex: string, isLight: boolean) => void;
   moveToBackground?: () => void;
+  setShakeDetectorEnabled?: (enabled: boolean) => void;
+  triggerHaptic?: () => void;
 }
 
 export interface NativeAudioCallbacks {
@@ -101,6 +103,9 @@ export function registerNativeAudioListener(callbacks: NativeAudioCallbacks): ()
         break;
       case "error":
         callbacks.onError(String(payload.message || "原生播放器发生错误"));
+        break;
+      case "shake":
+        window.dispatchEvent(new CustomEvent("litetune:shake"));
         break;
     }
   };
