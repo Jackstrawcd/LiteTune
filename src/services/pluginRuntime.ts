@@ -115,16 +115,61 @@ function createDayjs(input?: string | number | Date) {
   };
 }
 
-// Native-DOM lightweight Cheerio shim
+// Native-DOM lightweight Cheerio shim (full iterator, lowercase tagName/name, attribs & $(cheerioObj) support)
+const CHEERIO_RAW_EL = Symbol("cheerio_raw_el");
+const CHEERIO_NODES = Symbol("cheerio_nodes");
+
 function createCheerioShim() {
+  const nodeProxyCache = new WeakMap<Element, Element>();
+
+  function asCheerioNode(el: Element): Element {
+    const cached = nodeProxyCache.get(el);
+    if (cached) return cached;
+    const proxy = new Proxy(el, {
+      get(target, prop) {
+        if (prop === CHEERIO_RAW_EL) return target;
+        if (prop === "tagName" || prop === "name") {
+          return target.tagName.toLowerCase();
+        }
+        if (prop === "attribs") {
+          const map: Record<string, string> = {};
+          for (let i = 0; i < target.attributes.length; i++) {
+            const attr = target.attributes[i];
+            map[attr.name] = attr.value;
+          }
+          return map;
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    nodeProxyCache.set(el, proxy);
+    return proxy;
+  }
+
+  function unwrapElement(input: unknown): Element | null {
+    if (!input || typeof input !== "object") return null;
+    const raw = (input as Record<symbol, unknown>)[CHEERIO_RAW_EL];
+    if (raw instanceof Element) return raw;
+    if (input instanceof Element) return input;
+    return null;
+  }
+
   function wrap(nodes: Element[]) {
-    const apiObj: Record<string, unknown> = {
+    const wrappedNodes = nodes.map((n) => asCheerioNode(n));
+    const apiObj: Record<PropertyKey, unknown> = {
+      [CHEERIO_NODES]: nodes,
       length: nodes.length,
+      [Symbol.iterator]: function* () {
+        for (const n of wrappedNodes) {
+          yield n;
+        }
+      },
       get(idx?: number) {
-        return idx === undefined ? nodes : nodes[idx];
+        return idx === undefined ? wrappedNodes : wrappedNodes[idx];
       },
       toArray() {
-        return nodes;
+        return wrappedNodes;
       },
       eq(idx: number) {
         const target = idx < 0 ? nodes[nodes.length + idx] : nodes[idx];
@@ -175,7 +220,9 @@ function createCheerioShim() {
       },
       prop(name: string) {
         const el = nodes[0] as unknown as Record<string, unknown> | undefined;
-        return el ? el[name] : undefined;
+        if (!el) return undefined;
+        if (name === "tagName") return nodes[0].tagName.toLowerCase();
+        return el[name];
       },
       val() {
         const el = nodes[0] as HTMLInputElement | undefined;
@@ -196,25 +243,28 @@ function createCheerioShim() {
         if (typeof selectorOrFn === "string") {
           return wrap(nodes.filter((n) => n.matches(selectorOrFn)));
         }
-        return wrap(nodes.filter((n, i) => selectorOrFn(i, n)));
+        return wrap(nodes.filter((n, i) => selectorOrFn(i, asCheerioNode(n))));
       },
       closest(selector: string) {
         const found = nodes.map((n) => n.closest(selector)).filter(Boolean) as Element[];
         return wrap(found);
       },
       each(cb: (index: number, el: Element) => void) {
-        nodes.forEach((n, i) => cb(i, n));
+        wrappedNodes.forEach((n, i) => cb(i, n));
         return apiObj;
       },
       map(cb: (index: number, el: Element) => unknown) {
-        const mapped = nodes.map((n, i) => cb(i, n));
+        const mapped = wrappedNodes.map((n, i) => cb(i, n));
         return {
           get: () => mapped,
           toArray: () => mapped,
+          [Symbol.iterator]: function* () {
+            for (const m of mapped) yield m;
+          },
         };
       },
     };
-    nodes.forEach((n, i) => {
+    wrappedNodes.forEach((n, i) => {
       apiObj[i] = n;
     });
     return apiObj;
@@ -224,13 +274,26 @@ function createCheerioShim() {
     load(html: string) {
       const parser = new DOMParser();
       const doc = parser.parseFromString(String(html || ""), "text/html");
-      const $ = (selector: string | Element | Element[], context?: Element) => {
+      const $ = (selector: unknown, context?: unknown) => {
         if (typeof selector === "string") {
-          const root: ParentNode = context || doc;
+          const ctxEl = unwrapElement(context);
+          const root: ParentNode = ctxEl || doc;
           return wrap(Array.from(root.querySelectorAll(selector)));
         }
-        if (Array.isArray(selector)) return wrap(selector);
-        if (selector instanceof Element) return wrap([selector]);
+        if (selector && typeof selector === "object") {
+          const existing = (selector as Record<symbol, unknown>)[CHEERIO_NODES];
+          if (Array.isArray(existing)) {
+            return wrap(existing as Element[]);
+          }
+          const singleEl = unwrapElement(selector);
+          if (singleEl) return wrap([singleEl]);
+          if (Array.isArray(selector)) {
+            const els = selector
+              .map((it) => unwrapElement(it))
+              .filter(Boolean) as Element[];
+            return wrap(els);
+          }
+        }
         return wrap([]);
       };
       return Object.assign($, {
@@ -874,6 +937,8 @@ export async function fetchPluginSheetTags(plugin: LoadedPlugin): Promise<SheetT
   const seen = new Set<string>();
 
   const pushTag = (t: Record<string, unknown>) => {
+    // Filter out upstream KuWo digest="43" zone tags whose community plugin crashes on .reduce() without initial []
+    if (String(t.digest ?? "") === "43") return;
     const id = String(t.id ?? t.title ?? "");
     const title = String(t.title ?? t.id ?? "");
     if (!title || seen.has(id)) return;

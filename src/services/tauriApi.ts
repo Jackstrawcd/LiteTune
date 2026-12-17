@@ -388,6 +388,8 @@ export function setCachedServerInfo(info: ServerInfo | null): void {
   activeServerInfoCache = info;
 }
 
+const HTTP_ONLY_IMAGE_HOST_RE = /^http:\/\/[^/]*\b(kuwo\.cn|kwcdn\.kuwo\.cn|sycdn\.kuwo\.cn|htqyy\.com)\b/i;
+
 export function normalizeRemoteImageUrl(url?: string | null): string | null {
   if (!url) return null;
   const trimmed = url.trim();
@@ -396,7 +398,8 @@ export function normalizeRemoteImageUrl(url?: string | null): string | null {
   if (
     trimmed.startsWith("http://") &&
     !trimmed.startsWith("http://127.0.0.1") &&
-    !trimmed.startsWith("http://localhost")
+    !trimmed.startsWith("http://localhost") &&
+    !HTTP_ONLY_IMAGE_HOST_RE.test(trimmed)
   ) {
     return `https://${trimmed.slice(7)}`;
   }
@@ -406,29 +409,32 @@ export function normalizeRemoteImageUrl(url?: string | null): string | null {
 /**
  * Routes remote HTTP(S) cover images through the local Rust disk-cached image proxy (`/img-cache`)
  * so covers load instantaneously from disk on revisit and respect automatic LRU size caps.
+ * Preserves original `http://` schemes for Rust-side fetch (avoids breaking HTTP-only CDNs like KuWo).
  */
 export function getCachedImageUrl(
   url?: string | null,
   serverInfoOverride?: ServerInfo | null
 ): string | null {
-  const normalized = normalizeRemoteImageUrl(url);
-  if (!normalized) return null;
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  const rawRemote = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
   const info = serverInfoOverride ?? activeServerInfoCache;
-  if (!info) return normalized;
+  if (!info) return normalizeRemoteImageUrl(rawRemote);
   if (
-    normalized.startsWith("http://127.0.0.1") ||
-    normalized.startsWith("http://localhost") ||
-    normalized.startsWith("data:") ||
-    normalized.startsWith("blob:")
+    rawRemote.startsWith("http://127.0.0.1") ||
+    rawRemote.startsWith("http://localhost") ||
+    rawRemote.startsWith("data:") ||
+    rawRemote.startsWith("blob:")
   ) {
-    return normalized;
+    return rawRemote;
   }
-  if (normalized.startsWith("https://") || normalized.startsWith("http://")) {
+  if (rawRemote.startsWith("https://") || rawRemote.startsWith("http://")) {
     return `${info.baseUrl}/img-cache?url=${encodeURIComponent(
-      normalized
+      rawRemote
     )}&token=${encodeURIComponent(info.token)}`;
   }
-  return normalized;
+  return normalizeRemoteImageUrl(rawRemote);
 }
 
 export function getTrackCoverUrl(

@@ -127,7 +127,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
   // Recommend sheets state (paginated)
   const [selectedSheetSourceId, setSelectedSheetSourceId] = useState<string>("");
   const [sheetTags, setSheetTags] = useState<SheetTag[]>([]);
-  const [activeSheetTag, setActiveSheetTag] = useState<SheetTag | null>(null);
+  const [activeSheetTag, setActiveSheetTag] = useState<{
+    sourceId: string;
+    tag: SheetTag;
+  } | null>(null);
   const [sheets, setSheets] = useState<SheetItem[]>([]);
   const [sheetsPage, setSheetsPage] = useState(1);
   const [sheetsIsEnd, setSheetsIsEnd] = useState(true);
@@ -301,11 +304,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
     }
     let cancelled = false;
     setLoadingSheets(true);
+    setSheetTags([]);
+    setActiveSheetTag(null);
+    setSheets([]);
     fetchPluginSheetTags(target)
       .then((tags) => {
         if (!cancelled) {
           setSheetTags(tags);
-          setActiveSheetTag(tags[0] || null);
+          setActiveSheetTag(tags[0] ? { sourceId: target.record.id, tag: tags[0] } : null);
         }
       })
       .catch((err) => {
@@ -319,16 +325,22 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
     };
   }, [browseMode, selectedSheetSourceId, plugins]);
 
-  // Load Recommend Sheets when tag changes
+  // Load Recommend Sheets when tag changes (strictly matched to owning sourceId)
   useEffect(() => {
-    if (browseMode !== "sheets" || !activeSheetTag) return;
+    if (
+      browseMode !== "sheets" ||
+      !activeSheetTag ||
+      activeSheetTag.sourceId !== selectedSheetSourceId
+    ) {
+      return;
+    }
     const target = sheetPlugins.find((p) => p.record.id === selectedSheetSourceId);
     if (!target) return;
     let cancelled = false;
     setLoadingSheets(true);
     setSheetsPage(1);
     setSheetsIsEnd(true);
-    fetchPluginRecommendSheets(target, activeSheetTag, 1)
+    fetchPluginRecommendSheets(target, activeSheetTag.tag, 1)
       .then((res) => {
         if (!cancelled) {
           setSheets(res.items);
@@ -352,13 +364,20 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
   }, [browseMode, selectedSheetSourceId, activeSheetTag]);
 
   const handleLoadMoreSheets = useCallback(async () => {
-    if (loadingMoreSheets || sheetsIsEnd || !activeSheetTag) return;
+    if (
+      loadingMoreSheets ||
+      sheetsIsEnd ||
+      !activeSheetTag ||
+      activeSheetTag.sourceId !== selectedSheetSourceId
+    ) {
+      return;
+    }
     const target = sheetPlugins.find((p) => p.record.id === selectedSheetSourceId);
     if (!target) return;
     const nextPage = sheetsPage + 1;
     setLoadingMoreSheets(true);
     try {
-      const res = await fetchPluginRecommendSheets(target, activeSheetTag, nextPage);
+      const res = await fetchPluginRecommendSheets(target, activeSheetTag.tag, nextPage);
       setSheets((prev) => {
         const seen = new Set(prev.map((s) => s.id));
         const fresh = res.items.filter((s) => !seen.has(s.id));
@@ -1131,8 +1150,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
                           {sheetTags.map((tag) => (
                             <button
                               key={tag.id}
-                              className={`tag-chip ${activeSheetTag?.id === tag.id ? "active" : ""}`}
-                              onClick={() => setActiveSheetTag(tag)}
+                              className={`tag-chip ${activeSheetTag?.tag.id === tag.id ? "active" : ""}`}
+                              onClick={() =>
+                                setActiveSheetTag({ sourceId: selectedSheetSourceId, tag })
+                              }
                             >
                               {tag.title}
                             </button>
@@ -1161,9 +1182,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
                           {sheetTags.map((tag) => (
                             <button
                               key={tag.id}
-                              className={`tag-chip ${activeSheetTag?.id === tag.id ? "active" : ""}`}
+                              className={`tag-chip ${activeSheetTag?.tag.id === tag.id ? "active" : ""}`}
                               onClick={() => {
-                                setActiveSheetTag(tag);
+                                setActiveSheetTag({ sourceId: selectedSheetSourceId, tag });
                                 setTagsExpanded(false);
                               }}
                             >
